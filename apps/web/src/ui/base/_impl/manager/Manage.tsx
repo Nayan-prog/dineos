@@ -137,8 +137,9 @@ export function Shifts() {
   const toast = useToast();
   const settings = useSettings({ enabled: false });
   const onError = (e: Error) => toast(e.message);
-  const [rules, setRules] = useState<{ areaSecs: number; managerSecs: number } | null>(null);
-  useEffect(() => { if (data && !rules) setRules(data.rules); }, [data]);
+  // the alert rules come straight from the staff data; `edited` holds the values the manager has just changed (no effect needed to copy them over)
+  const [edited, setRules] = useState<{ areaSecs: number; managerSecs: number } | null>(null);
+  const rules: { areaSecs: number; managerSecs: number } | null = edited ?? data?.rules ?? null;
   if (!data || !rules) return <Loading />;
   const chefs = chefsOf(data.staff);
   const waiters = waitersOf(data.staff);
