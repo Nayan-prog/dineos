@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -33,12 +33,26 @@ export async function saveUpload(restaurantId: number, file: unknown): Promise<s
   const dir = join(UPLOAD_DIR, String(restaurantId));
   await mkdir(dir, { recursive: true });
   const name = `${randomBytes(9).toString('base64url')}.${ext}`;
-  await writeFile(join(dir, name), bytes);
+  await writeFile(join(dir, name), bytes, { flag: 'wx' }); // the name is random and chosen here; an existing file is never overwritten
   return `/uploads/${restaurantId}/${name}`;
 }
 
+const FILE_RE = /^[A-Za-z0-9_-]{8,40}\.(png|jpg|webp|gif)$/;
+
+/** Deletes one picture of ONE restaurant: the path is built from the restaurant id given by the caller (never from the request) and a file name that has no slashes. */
+export async function deleteUpload(restaurantId: number, file: string): Promise<boolean> {
+  if (!FILE_RE.test(file) || !Number.isInteger(restaurantId) || restaurantId < 1) return false;
+  try { await unlink(join(UPLOAD_DIR, String(restaurantId), file)); return true; } catch { return false; }
+}
+
+/** Does this address point at another restaurant's uploads? (A restaurant may only use its own pictures or outside web addresses.) */
+export const isForeignUpload = (restaurantId: number, url: string | undefined | null) => {
+  const m = url ? /^\/uploads\/(\d+)\//.exec(url) : null;
+  return !!m && Number(m[1]) !== restaurantId;
+};
+
 export async function readUpload(restaurantId: string, file: string): Promise<{ bytes: Buffer; type: string } | null> {
-  const m = /^[A-Za-z0-9_-]{8,40}\.(png|jpg|webp|gif)$/.exec(file);
+  const m = FILE_RE.exec(file);
   if (!m || !/^\d{1,9}$/.test(restaurantId)) return null;
   try { return { bytes: await readFile(join(UPLOAD_DIR, restaurantId, file)), type: IMAGE_TYPES[m[1] as ImageExt] }; } catch { return null; }
 }

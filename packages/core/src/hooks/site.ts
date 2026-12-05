@@ -20,6 +20,8 @@ export function useWebsite() {
       onSuccess: () => invalidate(qc, qk.tenant()),
     }),
     /** sends one picture; gives back its address to put in `landing` or `logoUrl` */
+    /** deletes one of the restaurant's own uploaded pictures, by its address (/uploads/<id>/<name>) */
+    remove: useMutation({ mutationFn: (url: string) => api<{ ok: true }>('/manage/upload/' + (url.split('/').pop() ?? ''), { method: 'DELETE' }) }),
     upload: useMutation({
       mutationFn: (file: { name?: string }) => { const f = new rt.FormData(); f.append('file', file, file.name); return api<UploadResult>('/manage/upload', { method: 'POST', body: f }); },
     }),

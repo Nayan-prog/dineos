@@ -68,8 +68,8 @@ app.get('/ws', upgradeWebSocket(async (c) => {
         if (tenant.status !== 'active') { ws.close(4003, 'restaurant paused'); return; }
         const cl = await verify(t);
         if (cl.rid !== tenant.id) { ws.close(4003, 'wrong restaurant'); return; }
-        if (cl.kind === 'guest') { join(room.session(cl.sessionId), ws); return; }
-        join(room.staff(cl.sub), ws);
+        if (cl.kind === 'guest') { join(room.session(cl.rid, cl.sessionId), ws); join(room.guests(cl.rid), ws); return; }
+        join(room.staff(cl.rid, cl.sub), ws);
         join(room.all(cl.rid), ws);
         if (cl.role === 'waiter') join(room.waiters(cl.rid), ws);
         else if (cl.role === 'chef') {

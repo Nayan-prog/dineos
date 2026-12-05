@@ -1,4 +1,5 @@
-import { createContext, createElement, lazy, Suspense, useContext, type ComponentType, type ReactNode } from 'react';
+import { createContext, createElement, lazy, Suspense, useContext, useRef, type ComponentType, type ReactNode } from 'react';
+import { ScreenSkeleton } from './ui';
 import type { GuestSession, GuestTable, GuestVerifyResult, Theme } from '@dineos/shared';
 
 /**
@@ -86,6 +87,8 @@ type Loader = () => Promise<{ default: ComponentType<any> }>;
 const files = import.meta.glob<{ default: ComponentType<never> }>(['./ui/base/*.tsx', './ui/themes/*/*.tsx', './ui/tenants/*/*.tsx']) as Record<string, Loader>;
 
 const cache = new Map<string, ComponentType<never>>();
+/** screens whose file has already arrived: they are drawn at once, without going through Suspense */
+const loaded = new Map<string, ComponentType<any>>();
 
 /** The path of the file that draws `name` for this restaurant (tenant override, then theme, then base) */
 export function screenFile(name: ScreenName, tenant: ScreenTenant): string {
@@ -99,8 +102,48 @@ export function screenFile(name: ScreenName, tenant: ScreenTenant): string {
 export function pickScreen<N extends ScreenName>(name: N, tenant: ScreenTenant): ComponentType<ScreenProps[N]> {
   const key = `${tenant.slug}|${tenant.theme}|${name}`;
   let c = cache.get(key);
-  if (!c) { c = lazy(files[screenFile(name, tenant)]) as ComponentType<never>; cache.set(key, c); }
+  if (!c) {
+    const load = files[screenFile(name, tenant)];
+    const L = lazy(async () => { const m = await load(); loaded.set(key, m.default); return m; });
+    // decided once per mounted screen: a screen that was preloaded is drawn directly (no fallback flash); one that was not suspends as usual
+    const Picked = (props: Record<string, unknown>) => { const ready = useRef(loaded.get(key)); return createElement((ready.current ?? L) as ComponentType<Record<string, unknown>>, props); };
+    c = Picked as unknown as ComponentType<never>; cache.set(key, c);
+  }
   return c as unknown as ComponentType<ScreenProps[N]>;
+}
+
+/** Starts downloading the files of these screens (for this restaurant) and resolves when they are all here */
+export function preloadScreens(names: ScreenName[], tenant: ScreenTenant): Promise<unknown> {
+  return Promise.all(names.map((name) => {
+    const key = `${tenant.slug}|${tenant.theme}|${name}`;
+    if (loaded.has(key)) return Promise.resolve();
+    return files[screenFile(name, tenant)]().then((m) => { loaded.set(key, m.default); }, () => undefined);
+  }));
+}
+
+const ADMIN_PAGES: Record<string, ScreenName> = {
+  dashboard: 'AdminDashboard', orders: 'Orders', kitchen: 'Kitchen', stations: 'StationQueues', tables: 'Tables', notifications: 'Notifications', profile: 'Profile',
+  menu: 'MenuAdmin', staff: 'Staff', shifts: 'Shifts', billing: 'Billing', analytics: 'Analytics', settings: 'Settings',
+};
+const WAITER_PAGES: Record<string, ScreenName> = {
+  '': 'WaiterHome', tables: 'WaiterTables', table: 'WaiterTableDetail', 'take-order': 'WaiterTakeOrder', alerts: 'WaiterAlerts', orders: 'WaiterOrders',
+  bill: 'WaiterBill', profile: 'WaiterProfile', notifications: 'WaiterNotifications',
+};
+const CHEF_PAGES: Record<string, ScreenName> = {
+  '': 'ChefQueue', done: 'ChefDone', stock: 'ChefStock', station: 'ChefStation', ticket: 'ChefTicket', profile: 'ChefProfile', notifications: 'ChefNotifications',
+};
+/** The screens the page at this path needs first: its frame and the page itself (what the route group draws) */
+export function screensForPath(pathname: string): ScreenName[] {
+  const p = pathname.replace(/\/+$/, '') || '/';
+  const [, a, b, c] = p.split('/');
+  if (p === '/') return ['Landing'];
+  if (p === '/menu') return ['PublicMenu'];
+  if (a === 't') return ['GuestLayout', 'GuestFlow', 'GuestSignIn', 'GuestName', 'GuestGuests', 'GuestMenu', 'GuestReview', 'GuestTrack', 'GuestBill', 'GuestThanks'];
+  if (a === 'admin') return b === 'login' ? ['AdminLogin'] : b === 'tables' ? ['AdminLayout', c === 'new' ? 'AddTable' : c === 'added' ? 'TableAdded' : c ? 'TableDetail' : 'Tables'] : ['AdminLayout', ...(ADMIN_PAGES[b ?? ''] ? [ADMIN_PAGES[b ?? '']] : [])];
+  if (a === 'staff' && !b) return ['StaffLogin'];
+  if (a === 'staff' && b === 'w') return ['StaffLayout', WAITER_PAGES[c ?? ''] ?? 'WaiterHome'];
+  if (a === 'staff' && b === 'c') return ['StaffLayout', CHEF_PAGES[c ?? ''] ?? 'ChefQueue'];
+  return [];
 }
 
 // ---------- which restaurant we are drawing for ----------
@@ -116,5 +159,5 @@ export function useScreen<N extends ScreenName>(name: N): ComponentType<ScreenPr
 export function Screen<N extends ScreenName>(props: { name: N } & ScreenProps[N]) {
   const { name, ...rest } = props as { name: N } & Record<string, unknown>;
   const C = useScreen(name) as unknown as ComponentType<Record<string, unknown>>;
-  return createElement(Suspense, { fallback: null }, createElement(C, rest));
+  return createElement(Suspense, { fallback: createElement(ScreenSkeleton) }, createElement(C, rest));
 }

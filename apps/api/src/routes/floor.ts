@@ -226,7 +226,7 @@ floor.post('/sessions/:id/pay', requireStaff('owner', 'manager', 'waiter'), requ
   await db.update(s.sessions).set({ status: 'closed', closedAt: new Date() }).where(eq(s.sessions.id, ses.id));
   await db.update(s.tasks).set({ status: 'done', doneAt: new Date() }).where(and(eq(s.tasks.sessionId, ses.id), ne(s.tasks.status, 'done')));
   await log(rid(c), 'bill', `${t.code} paid by ${v.method.toUpperCase()}`, me.sub);
-  emit([room.team(rid(c)), room.waiters(rid(c)), room.session(ses.id)], { type: 'table.updated', tableId: t.id });
+  emit([room.team(rid(c)), room.waiters(rid(c)), room.session(rid(c), ses.id)], { type: 'table.updated', tableId: t.id });
   return reply<PayResult>(c, { total });
 });
 

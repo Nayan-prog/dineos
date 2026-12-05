@@ -68,7 +68,7 @@ team.post('/tasks/:id/done', requireFeature('alerts'), async (c) => {
   // food delivered → mark the ready dishes at that table as served
   if (t.kind === 'food_ready' && t.sessionId) {
     const served = await db.update(s.orderItems).set({ status: 'served', servedAt: new Date() }).where(and(eq(s.orderItems.sessionId, t.sessionId), eq(s.orderItems.status, 'ready'))).returning({ id: s.orderItems.id });
-    if (served.length) emit([room.team(rid(c)), room.session(t.sessionId)], { type: 'table.updated', tableId: t.tableId });
+    if (served.length) emit([room.team(rid(c)), room.session(rid(c), t.sessionId)], { type: 'table.updated', tableId: t.tableId });
   }
   emit([room.waiters(rid(c)), room.team(rid(c))], { type: 'task.updated', taskId: t.id, status: t.status, level: t.level });
   return reply<TeamTaskRow>(c, t);

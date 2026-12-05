@@ -7,7 +7,7 @@ import { applyBranding } from './branding';
 import { pausedStore } from './paused';
 import { installPreview } from './preview';
 import { createAppRouter } from './routes';
-import { Screen, TenantProvider, type ScreenTenant } from './screens';
+import { preloadScreens, Screen, screensForPath, TenantProvider, type ScreenTenant } from './screens';
 import { ToastProvider } from './ui';
 
 // the core is created once, here: the API client, saved sign-in and query cache for the whole app
@@ -22,6 +22,8 @@ async function boot(): Promise<Boot> {
     const tenant = await core.queryClient.fetchQuery({ queryKey: qk.tenant(), queryFn: () => core.api<Tenant>('/tenant'), staleTime: 60_000 });
     document.title = tenant.name;
     await applyBranding(tenant.branding);          // colours and font are in place before the first paint
+    // the screen files for this page (its frame and the page itself) are fetched now, so the first paint has no blank flash; never wait longer than 2 s
+    await Promise.race([preloadScreens(screensForPath(location.pathname), { slug: tenant.slug, theme: tenant.theme }), new Promise((r) => setTimeout(r, 2000))]);
     return { tenant, failed: false };
   } catch (e) {
     // PAUSED sets the paused store through the core's onPaused; any other failure (404: no such restaurant) shows NotFound

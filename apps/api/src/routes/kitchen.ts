@@ -5,7 +5,7 @@ import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { claimItems, fail, log, notifyItem, raiseTask } from '../lib/service.js';
-import { emit, room } from '../lib/live.js';
+import { emit, emitMenuUpdated, room } from '../lib/live.js';
 import { out, reply } from '../lib/util.js';
 import type { DoneList, KitchenClaimResult, KitchenOk, KitchenQueue, KitchenStockChange, StationList, StockList } from '@dineos/shared';
 import { requireFeature, rid } from '../lib/tenant.js';
@@ -118,7 +118,7 @@ kitchen.patch('/dishes/:id/stock', zValidator('json', z.object({ available: z.bo
   const [d] = await db.update(s.dishes).set({ available: c.req.valid('json').available }).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, rid(c)))).returning();
   if (!d) fail(404, 'Dish not found');
   await log(rid(c), 'stock', `${d.name} marked ${d.available ? 'back in stock' : 'out of stock'}`, claims.sub);
-  emit([room.all(rid(c))], { type: 'menu.updated' }); // every screen that shows the menu or stock, chefs included
+  emitMenuUpdated(rid(c)); // every staff screen and guest menu of this restaurant
   return reply<KitchenStockChange>(c, { id: d.id, available: d.available });
 });
 

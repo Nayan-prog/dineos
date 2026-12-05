@@ -32,7 +32,7 @@ export async function placeOrder(rid: number, sessionId: number, items: OrderIte
   for (const i of items) {
     const d = byId.get(i.dishId);
     if (!d) fail(400, 'A dish in this order no longer exists');
-    if (!d!.available) fail(409, `${d!.name} is out of stock`);
+    if (!d!.available) fail(409, `Sorry, ${d!.name} just ran out. Please remove it from your order and try again.`);
     if (i.guestNo > ses!.guestCount) fail(400, `There are only ${ses!.guestCount} guests at this table`);
   }
   const [order] = await db.insert(s.orders).values({ restaurantId: rid, sessionId, placedBy: by.staffId ? 'staff' : 'customer', staffId: by.staffId ?? null }).returning();
@@ -43,7 +43,7 @@ export async function placeOrder(rid: number, sessionId: number, items: OrderIte
   const [t] = await db.select({ code: s.tables.code }).from(s.tables).where(and(eq(s.tables.id, ses!.tableId), eq(s.tables.restaurantId, rid)));
   await log(rid, 'order', `${t.code} placed an order · ${rows.length} item${rows.length > 1 ? 's' : ''}`, by.staffId);
   const stations = [...new Set(rows.map((r) => r.stationId))];
-  emit([room.team(rid), room.session(sessionId), room.waiters(rid), ...stations.map((x) => room.station(rid, x))], { type: 'order.created', orderId: order.id, tableId: ses!.tableId });
+  emit([room.team(rid), room.session(rid, sessionId), room.waiters(rid), ...stations.map((x) => room.station(rid, x))], { type: 'order.created', orderId: order.id, tableId: ses!.tableId });
   return { order, items: rows };
 }
 
@@ -74,7 +74,7 @@ export async function notifyItem(rid: number, itemId: number) {
   const [it] = await db.select({ id: s.orderItems.id, status: s.orderItems.status, stationId: s.orderItems.stationId, sessionId: s.orderItems.sessionId, tableId: s.sessions.tableId })
     .from(s.orderItems).innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.id, itemId), eq(s.orderItems.restaurantId, rid)));
   if (!it) return;
-  emit([room.team(rid), room.station(rid, it.stationId), room.session(it.sessionId), room.waiters(rid)], { type: 'item.updated', itemId, status: it.status, tableId: it.tableId, stationId: it.stationId });
+  emit([room.team(rid), room.station(rid, it.stationId), room.session(rid, it.sessionId), room.waiters(rid)], { type: 'item.updated', itemId, status: it.status, tableId: it.tableId, stationId: it.stationId });
 }
 
 /** Create (or extend) an alert for a table. It goes to the table's waiter first; the escalation loop passes it on. */

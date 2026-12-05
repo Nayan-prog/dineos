@@ -1,4 +1,4 @@
-// Stale-data walkthrough: 10 real actions, two screens open each time. After each action the second screen (and the first)
+// Stale-data walkthrough: 11 real actions, two screens open each time. After each action the second screen (and the first)
 // must show the change within 2 seconds, with no reload.
 //
 //   pnpm test:stale          (API + web dev server running, freshly seeded; headless Chrome is needed)
@@ -55,13 +55,16 @@ async function openTab(session, path) {
   const ev = async (expr) => { const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); return r.result?.exceptionDetails ? undefined : r.result?.result?.value; };
   await cdp('Page.enable'); await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp('Page.navigate', { url: WEB + '/login' }); await sleep(600);
-  await ev(`localStorage.setItem('dineos.staff', ${JSON.stringify(JSON.stringify(session))})`);
+  // a staff sign-in, or a guest sign-in ({ guest: { qr, token, name } }, kept under the table's QR)
+  if (session.guest) await ev(`localStorage.setItem('dineos.guest${session.guest.qr}', ${JSON.stringify(JSON.stringify({ token: session.guest.token, name: session.guest.name }))})`);
+  else await ev(`localStorage.setItem('dineos.staff', ${JSON.stringify(JSON.stringify(session))})`);
   await cdp('Page.navigate', { url: WEB + path }); await sleep(1800);
   await ev('window.__noReload = 1');
   // the live socket must be up before we act, or the first event could be missed
-  for (let i = 0; i < 20 && !(await ev(`document.body.innerText.includes('Live')`)); i++) await sleep(250);
+  if (!session.guest) for (let i = 0; i < 20 && !(await ev(`document.body.innerText.includes('Live')`)); i++) await sleep(250);
+  else await sleep(1200);   // guests have no "Live" badge: give the socket a moment to connect
   return {
-    probe: (js) => ev(`(() => { const t = document.querySelector('main')?.innerText ?? ''; const num = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; }; const count = (re) => (t.match(re) ?? []).length; return ${js}; })()`),
+    probe: (js) => ev(`(() => { const t = (document.querySelector('main') ?? document.body).innerText; const num = (re) => { const m = t.match(re); return m ? Number(m[1]) : null; }; const count = (re) => (t.match(re) ?? []).length; return ${js}; })()`),
     alive: () => ev('window.__noReload === 1'),
     close: async () => { ws.close(); await fetch('http://localhost:9350/json/close/' + tab.id).catch(() => {}); },
   };
@@ -171,6 +174,21 @@ await step(10, 'move table', [
   [manager, '/admin/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'manager tables (T6 seats)', changed],
   [priya, '/staff/w/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'waiter tables (T6 seats)', changed],
 ], async () => { await call('PATCH', `/floor/tables/${t6.id}`, { areaId: other.id, seats: 9 }, manager.token); });
+
+// 11. a guest's menu hears about stock changes (guest room per restaurant)
+{
+  const free = tables.find((x) => x.state === 'free' && x.id !== t2.id && x.id !== t6.id);
+  const qrT = (await call('GET', `/floor/tables/${free.id}`, undefined, manager.token)).table.qrUrl.split('/t/')[1];
+  await call('POST', `/guest/table/${qrT}/start`, { phone: '9990004444' });
+  const gv = await call('POST', `/guest/table/${qrT}/verify`, { phone: '9990004444', code: '123456', name: 'Stale Guest' });
+  await call('POST', '/guest/me/guests', { count: 2 }, gv.token);
+  const guestDish = menu.find((d) => d.name === 'Seekh Kabab');
+  await step(11, 'guest sees stock change', [
+    [{ guest: { qr: qrT, token: gv.token, name: 'Stale Guest' } }, `/t/${qrT}`, 'count(/Sold out/g)', 'guest menu "Sold out"', up],
+    [ravi, '/staff/c/stock', `(t.match(/${guestDish.name}\\s+(\\S+ ?\\S*)/) ?? [])[1] ?? ''`, 'chef stock screen', changed],
+  ], async () => { await call('PATCH', `/kitchen/dishes/${guestDish.id}/stock`, { available: false }, ravi.token); });
+  await call('PATCH', `/kitchen/dishes/${guestDish.id}/stock`, { available: true }, ravi.token);
+}
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll stale-data checks passed');
 chrome.kill(); process.exit(fails ? 1 : 0);

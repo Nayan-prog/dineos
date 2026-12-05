@@ -6,6 +6,22 @@ Everything here lives in `packages/core` (`live.ts` for events, `hooks/*` for mu
 
 Query keys come from `qk` (`packages/core/src/keys.ts`). A key is a prefix: `qk.dashboard()` also refreshes `dashboard(7)` and `dashboard(28)`; `['table']` is every table detail; `['bill']` is every open bill; `['g-session']` is a guest's session.
 
+## Rooms (who hears what)
+
+Every room name starts with the restaurant id, so nothing sent to one restaurant can reach another restaurant's sockets. Rooms are defined in `apps/api/src/lib/live.ts`; each socket joins its rooms when it connects (`apps/api/src/index.ts`), after its token and the address's restaurant have been checked against each other.
+
+| Room | Restaurant key | Who is in it |
+|---|---|---|
+| `r:<rid>:team` | `rid` | owner, manager, admin screens |
+| `r:<rid>:station:<id>` | `rid` | chefs of one station |
+| `r:<rid>:waiters` | `rid` | every waiter (alert hand-off) |
+| `r:<rid>:staff:<id>` | `rid` | one staff member |
+| `r:<rid>:all` | `rid` | every signed-in staff member, chefs included (menu, stock, settings, areas) |
+| `r:<rid>:session:<id>` | `rid` | the guests of one table session |
+| `r:<rid>:guests` | `rid` | every signed-in guest (menu and stock changes) |
+
+`pnpm --filter @dineos/api test:flow` opens seven sockets (demo chef, waiter, owner and guest; xyz owner, waiter and guest), changes the menu in one restaurant and checks that only that restaurant's sockets hear it, in both directions.
+
 ## 1. Live events → queries (`AFFECTS` in `live.ts`)
 
 The API sends a small event over the WebSocket; the client refetches only the queries listed (after 150 ms, batched). Rooms decide who hears it.
@@ -17,7 +33,7 @@ The API sends a small event over the WebSocket; the client refetches only the qu
 | `task.updated` | raise alert (food ready, call, bill), take, done, escalation | waiters, team | tasks, dashboard, activity, tables, table |
 | `table.updated` | open session, **table edit (area, seats, QR, on/off)**, add table, pay, guest count, guest asks for bill | team (+ waiters, session where it matters) | tables, table, dashboard, orders, bills, bill, activity, myStats, g-session, staff |
 | `staff.updated` | break / shift change, section change, **new staff member** | team, waiters (+ that station) | kitchenQueue, staff, me, tables, dashboard, tasks, activity |
-| `menu.updated` (new) | **add / change dish, add category, stock in / out** | all (every signed-in staff member, chefs included) | menu, stock, activity, g-table |
+| `menu.updated` (new) | **add / change dish, add category, stock in / out** | all (every signed-in staff member, chefs included) and guests (this restaurant only) | menu, stock, activity, g-table |
 | `settings.updated` (new) | **restaurant settings saved** | all | settings, me, tenant, staff, dashboard |
 | `areas.updated` (new) | **floor area added** | all | areas, tables |
 
@@ -95,5 +111,5 @@ Gaps found and fixed:
 Checked and fine: order placed, claim, ready, serve, cancel, release, alert raised / taken / done, break, pay, guest changes. Dashboard days (`dashboard(7)`, `dashboard(28)`) are covered by the `dashboard()` prefix.
 
 Known limits (not gaps in keys):
-- Guests only hear events for their own table session; a guest's open menu does not see stock changes until they reopen it or the 30 s safety refresh runs.
+- Guests hear their own table session's events and, since Phase 4.1, menu and stock changes of their restaurant (`menu.updated` → `g-table`), so a dish that runs out shows "Sold out" on an open guest menu within 2 s. If a guest still orders it, the server answers "Sorry, <dish> just ran out. Please remove it from your order and try again."
 - If the socket drops silently, the 30 s safety refresh (`refetchQueries({ type: 'active' })`) catches up.

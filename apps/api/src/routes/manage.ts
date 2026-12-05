@@ -7,9 +7,9 @@ import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { fail, log } from '../lib/service.js';
 import { out, reply } from '../lib/util.js';
-import { emit, room } from '../lib/live.js';
+import { emit, emitMenuUpdated, room } from '../lib/live.js';
 import { clearTenantCache, requireFeature, rid } from '../lib/tenant.js';
-import { saveUpload, UploadError } from '../lib/uploads.js';
+import { deleteUpload, isForeignUpload, saveUpload, UploadError } from '../lib/uploads.js';
 
 /** Manager team: dashboard, analytics, menu editing. Money is stripped for Admin by out(). */
 export const manage = new Hono();
@@ -143,7 +143,7 @@ manage.get('/categories', async (c) => reply<Category[]>(c, await db.select().fr
 
 manage.post('/categories', zValidator('json', z.object({ name: z.string().min(1).max(40) })), async (c) => {
   const [x] = await db.insert(s.categories).values({ restaurantId: rid(c), name: c.req.valid('json').name, sort: 99 }).returning();
-  emit([room.all(rid(c))], { type: 'menu.updated' });
+  emitMenuUpdated(rid(c));
   return reply<Category>(c, x, 201);
 });
 
@@ -159,7 +159,7 @@ manage.post('/dishes', zValidator('json', dishInput), async (c) => {
   await ownCategoryStation(c, c.req.valid('json'));
   const [d] = await db.insert(s.dishes).values({ ...c.req.valid('json'), restaurantId: rid(c) }).returning();
   await log(rid(c), 'menu', `${d.name} added to the menu`, me.sub);
-  emit([room.all(rid(c))], { type: 'menu.updated' });
+  emitMenuUpdated(rid(c));
   return reply<DishRecord>(c, d, 201);
 });
 
@@ -170,7 +170,7 @@ manage.patch('/dishes/:id', zValidator('json', dishInput.partial()), async (c) =
   await ownCategoryStation(c, v);
   const [d] = await db.update(s.dishes).set(v).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, rid(c)))).returning();
   if (!d) fail(404, 'Dish not found');
-  emit([room.all(rid(c))], { type: 'menu.updated' });
+  emitMenuUpdated(rid(c));
   return out<DishRecord>(c, d);
 });
 
@@ -190,9 +190,16 @@ manage.post('/upload', requireStaff('owner', 'manager'), async (c) => {
   catch (e) { if (e instanceof UploadError) fail(e.status, e.message); throw e; }
 });
 
+/** Delete one of this restaurant's own pictures (the file name from its /uploads/<id>/<name> address). Other restaurants' files cannot be reached. */
+manage.delete('/upload/:file', requireStaff('owner', 'manager'), async (c) => {
+  if (!(await deleteUpload(rid(c), c.req.param('file') ?? ''))) fail(404, 'Picture not found');
+  return reply<{ ok: true }>(c, { ok: true });
+});
+
 /** Change the website content and the logo. Sent fields replace the stored ones; fields that are not sent stay as they are. */
 manage.patch('/website', requireStaff('owner', 'manager'), zValidator('json', z.object({ landing: landingInput.optional(), logoUrl: brandingInput.shape.logoUrl }).strict()), async (c) => {
   const v = c.req.valid('json');
+  if ([v.logoUrl, v.landing?.heroImage, ...(v.landing?.gallery ?? [])].some((u) => isForeignUpload(rid(c), u))) fail(400, 'That picture belongs to another restaurant');
   const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
   const landing = v.landing ? { ...r.landing, ...v.landing } : r.landing;
   const { logoUrl: _old, ...rest } = r.branding;

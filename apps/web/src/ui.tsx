@@ -98,6 +98,19 @@ export function StatusDot({ color, ready }: { color: string; ready?: boolean }) 
 }
 
 export const Loading = () => <div className="text-dim">Loading…</div>;
+
+/** What shows while a screen file is on its way (Suspense fallback): quiet placeholder blocks in the restaurant's own colours, no text */
+export function ScreenSkeleton() {
+  const block = 'rounded-brand-12 bg-chip [animation:skeleton_1.2s_ease-in-out_infinite]';
+  return (
+    <div className="flex flex-col gap-4 p-1" role="status" aria-label="Loading">
+      <div className={block + ' h-8 w-48'} />
+      <div className={block + ' h-4 w-72 max-w-full'} />
+      <div className="grid grid-cols-3 gap-3 phone:grid-cols-1 mt-3">{[0, 1, 2].map((i) => <div key={i} className={block + ' h-24'} />)}</div>
+      <div className={block + ' h-40 mt-2'} />
+    </div>
+  );
+}
 export const ErrorText = ({ error }: { error: unknown }) => error ? <div className="text-red text-[13.5px]">{(error as Error).message}</div> : null;
 
 export const STATUS_COLOR: Record<string, string> = { waiting: 'var(--color-muted)', cooking: 'var(--color-amber)', ready: 'var(--color-green)', served: 'var(--color-accent)', cancelled: 'var(--color-red)' };

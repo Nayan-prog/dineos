@@ -2,12 +2,16 @@ import type { WSContext } from 'hono/ws';
 import type { LiveEvent } from '@dineos/shared';
 
 /**
- * Rooms:
- *   r:<rid>:team      owner / manager / admin dashboards
- *   r:<rid>:station:<id>  chefs on a station
- *   r:<rid>:waiters   all waiters (task hand-off)
- *   staff:<id>        one person
- *   session:<id>      guests at a table
+ * Rooms. EVERY room name starts with the restaurant id (r:<rid>:...), so a message sent to one restaurant's room can never reach another
+ * restaurant's socket, even if two ids were ever to collide.
+ *
+ *   r:<rid>:team            owner / manager / admin screens of restaurant <rid>
+ *   r:<rid>:station:<id>    chefs on station <id> of restaurant <rid>
+ *   r:<rid>:waiters         every waiter of restaurant <rid> (alert hand-off)
+ *   r:<rid>:staff:<id>      one staff member of restaurant <rid>
+ *   r:<rid>:all             every signed-in staff member of restaurant <rid> (chefs included): menu, stock, settings, areas
+ *   r:<rid>:session:<id>    the guests at one table session of restaurant <rid>
+ *   r:<rid>:guests          every guest of restaurant <rid> that is signed in (menu and stock changes)
  */
 const rooms = new Map<string, Set<WSContext>>();
 
@@ -36,8 +40,15 @@ export const room = {
   team: (rid: number) => `r:${rid}:team`,
   station: (rid: number, sid: number) => `r:${rid}:station:${sid}`,
   waiters: (rid: number) => `r:${rid}:waiters`,
-  staff: (id: number) => `staff:${id}`,
-  session: (id: number) => `session:${id}`,
+  staff: (rid: number, id: number) => `r:${rid}:staff:${id}`,
+  session: (rid: number, id: number) => `r:${rid}:session:${id}`,
   /** every signed-in staff member of the restaurant (chefs included): for changes that every screen shows, like the menu */
   all: (rid: number) => `r:${rid}:all`,
+  /** every signed-in guest of the restaurant */
+  guests: (rid: number) => `r:${rid}:guests`,
 };
+
+/** The menu or stock changed: every staff screen and every guest menu of THIS restaurant refreshes */
+export function emitMenuUpdated(rid: number) {
+  emit([room.all(rid), room.guests(rid)], { type: 'menu.updated' });
+}

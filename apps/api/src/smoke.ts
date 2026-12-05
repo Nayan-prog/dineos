@@ -521,6 +521,65 @@ async function phase4() {
   await call('PATCH', '/manage/website', { landing: { heroTitle: before.landing.heroTitle, phone: before.landing.phone }, logoUrl: '' }, owner);
   ok(!(await call('GET', '/tenant')).branding.logoUrl, 'the logo can be removed');
 
+  // ---- Phase 4.1: rooms are per restaurant; guests hear stock changes; uploads are scoped to the caller's restaurant ----
+  const apiPort = new URL(API).port || '80';
+  const sock = (host: string, token: string) => new Promise<{ msgs: string[]; close: () => void }>((resolve, reject) => {
+    const ws = new WebSocket(`ws://${host}:${apiPort}/ws?token=${encodeURIComponent(token)}`);
+    const msgs: string[] = [];
+    ws.onmessage = (e) => msgs.push(String(e.data));
+    ws.onopen = () => resolve({ msgs, close: () => ws.close() });
+    ws.onerror = () => reject(new Error('socket error'));
+  });
+  const xGuestTok = (await onXyz('POST', `/guest/table/${xQr}/start`, { phone: '9990003333' })).sent ? (await onXyz('POST', `/guest/table/${xQr}/verify`, { phone: '9990003333', code: '123456', name: 'Xena' })).token as string : '';
+  const dGuestTok = g.token as string;                       // a demo guest (signed in earlier)
+  const ravi2 = (await call('POST', '/auth/pin', { phone: '9822222221', pin: '2222' })).token as string;
+  const S = {
+    demoChef: await sock(DEMO, ravi2), demoWaiter: await sock(DEMO, priya), demoOwner: await sock(DEMO, owner), demoGuest: await sock(DEMO, dGuestTok),
+    xyzOwner: await sock(XYZ, xOwner), xyzWaiter: await sock(XYZ, xWaiter), xyzGuest: await sock(XYZ, xGuestTok),
+  };
+  type SockName = keyof typeof S;
+  await sleep(500);
+  const marks = () => Object.fromEntries((Object.keys(S) as SockName[]).map((k) => [k, S[k].msgs.length])) as Record<SockName, number>;
+  const m0 = marks();
+  const xDish = (await onXyz('GET', '/floor/menu', undefined, xOwner)).flatMap((cat: any) => cat.dishes)[0];
+  await onXyz('PATCH', `/kitchen/dishes/${xDish.id}/stock`, { available: false }, xOwner);
+  await sleep(1200);
+  const got = (k: SockName, since: Record<SockName, number>) => S[k].msgs.slice(since[k]).some((m) => m.includes('menu.updated'));
+  ok(got('xyzOwner', m0) && got('xyzWaiter', m0), 'menu.updated in xyz reaches the xyz owner and waiter sockets');
+  ok(!got('demoChef', m0) && !got('demoWaiter', m0) && !got('demoOwner', m0) && !got('demoGuest', m0), 'menu.updated in xyz does NOT reach any demo chef, waiter, owner or guest socket');
+  ok(got('xyzGuest', m0), 'a guest of xyz hears the menu change (guest room per restaurant)');
+  const gMenu = await onXyz('POST', '/guest/me/orders', { items: [{ dishId: xDish.id, qty: 1 }] }, xGuestTok);
+  ok(gMenu.status === 409 && /ran out/.test(gMenu.error ?? '') && gMenu.error.includes(xDish.name), `ordering an unavailable dish gives a friendly message ("${gMenu.error}")`);
+  const x1 = (await onXyz('GET', '/floor/tables', undefined, xOwner)).tables.find((t: any) => t.code === 'X1');
+  const staffOrder = await onXyz('POST', '/floor/orders', { sessionId: x1.sessionId, items: [{ dishId: xDish.id, qty: 1, guestNo: 0 }] }, xOwner);
+  ok(staffOrder.status === 409, 'staff cannot order an unavailable dish either');
+  await onXyz('PATCH', `/kitchen/dishes/${xDish.id}/stock`, { available: true }, xOwner);
+  await sleep(600);
+  // and the other way round: a demo change stays in demo
+  const m1 = marks();
+  const dDish = (await call('GET', '/floor/menu', undefined, owner)).flatMap((cat: any) => cat.dishes)[0];
+  await call('PATCH', `/kitchen/dishes/${dDish.id}/stock`, { available: false }, owner);
+  await call('PATCH', `/kitchen/dishes/${dDish.id}/stock`, { available: true }, owner);
+  await sleep(1200);
+  ok(got('demoChef', m1) && got('demoWaiter', m1) && got('demoGuest', m1) && !got('xyzOwner', m1) && !got('xyzWaiter', m1) && !got('xyzGuest', m1), 'a menu change in demo reaches demo (staff and guests) and nothing in xyz');
+  Object.values(S).forEach((s) => s.close());
+
+  // uploads: each restaurant can only touch its own folder
+  const upA = await upload(owner, DEMO, png, 'a.png'), upB = await upload(xOwner, XYZ, png, 'b.png');
+  const ridOf = (u: string) => Number(/^\/uploads\/(\d+)\//.exec(u)![1]);
+  const nameOf = (u: string) => u.split('/').pop()!;
+  const fetchUp = (u: string) => new Promise<number>((resolve) => http.get(API.replace(/\/api$/, '') + u, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); }));
+  ok(upA.status === 201 && upB.status === 201 && ridOf(upA.url) !== ridOf(upB.url), 'demo and xyz uploads land in different folders (uploads/<restaurantId>/)');
+  ok((await call('DELETE', `/manage/upload/${nameOf(upB.url)}`, undefined, owner)).status === 404 && (await fetchUp(upB.url)) === 200, 'the demo owner cannot delete an xyz file (it is still there)');
+  ok((await call('DELETE', '/manage/upload/..%2F' + ridOf(upB.url) + '%2F' + nameOf(upB.url), undefined, owner)).status === 404 && (await fetchUp(upB.url)) === 200, "a path-traversal file name does not reach another restaurant's folder");
+  ok((await call('PATCH', '/manage/website', { logoUrl: upB.url }, owner)).status === 400, 'the demo owner cannot use an xyz picture on the demo website');
+  const sneaky = await upload(xOwner, XYZ, png, '../' + ridOf(upA.url) + '/' + nameOf(upA.url));
+  ok(sneaky.status === 201 && ridOf(sneaky.url) === ridOf(upB.url) && nameOf(sneaky.url) !== nameOf(upA.url) && (await fetchUp(upA.url)) === 200, "a crafted upload file name cannot overwrite another restaurant's file (names are chosen by the server)");
+  ok((await call('DELETE', `/manage/upload/${nameOf(upA.url)}`, undefined, xOwner, XYZ)).status === 404 && (await fetchUp(upA.url)) === 200, 'the xyz owner cannot delete a demo file either');
+  ok((await call('DELETE', `/manage/upload/${nameOf(upB.url)}`, undefined, priya)).status === 403, 'a waiter cannot delete pictures');
+  ok((await call('DELETE', `/manage/upload/${nameOf(upA.url)}`, undefined, owner)).ok === true && (await fetchUp(upA.url)) === 404, 'an owner deletes their own picture');
+  ok((await call('DELETE', `/manage/upload/${nameOf(upB.url)}`, undefined, xOwner, XYZ)).ok === true && (await fetchUp(upB.url)) === 404 && (await fetchUp(sneaky.url)) === 200, 'the xyz owner deletes their own picture; their other picture is untouched');
+
   // platform: look & website
   const pLogin = await call('POST', '/platform/login', { email: process.env.PLATFORM_ADMIN_EMAIL ?? 'admin@dineos.test', password: process.env.PLATFORM_ADMIN_PASSWORD ?? 'platformpass1' }, undefined, PLATFORM, { 'x-real-ip': '10.31.0.9' });
   const PT = pLogin.token as string;
@@ -538,7 +597,10 @@ async function phase4() {
   ok(((await sql`select count(*)::int as n from platform_audit_log where action = 'restaurant.look'`)[0].n as number) === nAudit + 1, 'audit row written: restaurant.look');
   ok((await PL('PATCH', `/tenants/${cafeId}/look`, { theme: 'neon' })).status === 400 && (await PL('PATCH', `/tenants/${cafeId}/look`, { branding: { primary: 'red' } })).status === 400 && (await PL('PATCH', `/tenants/${cafeId}/look`, { branding: { font: 'Comic Sans' } })).status === 400, 'platform: unknown theme, bad colour and unknown font are refused');
   await PL('PATCH', `/tenants/${cafeId}/look`, { theme: 'classic', branding: tc.branding, landing: tc.landing });   // put testcafe back
-  ok((await upload(PT, PLATFORM, png, 'hero.png', `/platform/tenants/${cafeId}/upload`)).status === 201, 'platform uploads a picture for a restaurant');
+  const pUp = await upload(PT, PLATFORM, png, 'hero.png', `/platform/tenants/${cafeId}/upload`);
+  ok(pUp.status === 201 && Number(pUp.url.split('/')[2]) === cafeId, 'platform uploads a picture into the folder of the chosen restaurant');
+  ok((await PL('DELETE', `/tenants/${xyzId}/upload/${pUp.url.split('/').pop()}`)).status === 404, 'platform delete only looks in the restaurant named in the address, another restaurant file name does not work');
+  ok((await PL('DELETE', `/tenants/${cafeId}/upload/${pUp.url.split('/').pop()}`)).ok === true, 'platform deletes a picture of the chosen restaurant');
   ok((await call('PATCH', `/platform/tenants/${cafeId}/look`, { theme: 'base' }, owner, PLATFORM)).status === 401, 'a restaurant owner token cannot change a look');
 }
 
