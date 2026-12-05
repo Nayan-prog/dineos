@@ -11,8 +11,7 @@ export default function Welcome() {
   return (
     <AuthPage
       left={<T brand size={20} color="#f5f5f5">DineOS</T>}
-      title="Sign in" sub="Spice Garden · FC Road, Pune" subColor={C.blue}
-      footer={<Pressable onPress={() => router.push('/signup')}><T size={14} color="#b3b3b3" style={{ textAlign: 'center' }}>New restaurant? <T w="700" size={14} color="#f5f5f5">Create account</T></T></Pressable>}>
+      title="Sign in" sub="Spice Garden · FC Road, Pune" subColor={C.blue}>
       <View style={{ marginTop: 20 }}>
         {ROLES.map(([label, icon, role]) => (
           <Pressable key={label} onPress={() => (role ? router.push({ pathname: '/login-email', params: { role } }) : router.push('/login-pin'))} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#1c1c20' }}>
