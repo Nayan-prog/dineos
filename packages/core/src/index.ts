@@ -23,6 +23,7 @@ export * from './hooks/manage';
 export * from './hooks/guest';
 export * from './hooks/notifications';
 export * from './hooks/tick';
+export * from './hooks/site';
 export * from './public';
 
 export * from './lib/chef';

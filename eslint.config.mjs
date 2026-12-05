@@ -9,11 +9,11 @@ export default [
 
   // Web screens (pages, product site, shared UI): no API client, no fetch, no URLs, no raw react-query
   {
-    files: ['apps/web/src/pages/**/*.{ts,tsx}', 'apps/web/src/product/**/*.{ts,tsx}', 'apps/web/src/ui.tsx'],
+    files: ['apps/web/src/ui/**/*.{ts,tsx}', 'apps/web/src/product/**/*.{ts,tsx}', 'apps/web/src/ui.tsx', 'apps/web/src/routes.tsx', 'apps/web/src/gates.ts'],
     ignores: ['apps/web/src/product/main.tsx'], // the product site's entry point creates the core, like app.tsx
     rules: {
       'no-restricted-imports': ['error', {
-        patterns: [{ group: ['**/adapters', '**/adapters.*', '**/api', '**/api.*', '@dineos/core/*', '**/packages/core/*'], message: 'Screens get data only from the hooks of @dineos/core. The API client and web adapters are not for screens.' }],
+        patterns: [{ group: ['**/adapters', '**/adapters.*', '**/paused', '**/api', '**/api.*', '@dineos/core/*', '**/packages/core/*'], message: 'Screens get data only from the hooks of @dineos/core. The API client and web adapters are not for screens.' }],
         paths: [{ name: '@tanstack/react-query', importNames: ['useQuery', 'useMutation', 'useQueryClient', 'useInfiniteQuery', 'QueryClient'], message: 'Put the query or mutation in a @dineos/core hook.' }],
       }],
       'no-restricted-globals': ['error', { name: 'fetch', message: 'Screens do not call fetch. Use a @dineos/core hook.' }, { name: 'XMLHttpRequest', message: 'Screens do not call the network. Use a @dineos/core hook.' }],

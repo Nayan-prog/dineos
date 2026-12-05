@@ -100,8 +100,8 @@ let sessionId, itemId, taskId;
 
 // 1. place order (waiter seats guests at T2 and sends an order to the Tandoor station)
 await step(1, 'place order', [
-  [ravi, '/c', 'num(/Waiting\\s+(\\d+)/)', 'chef queue "Waiting"', up],
-  [manager, '/orders', 'num(/Placed\\s+(\\d+)/)', 'manager orders "Placed"', up],
+  [ravi, '/staff/c', 'num(/Waiting\\s+(\\d+)/)', 'chef queue "Waiting"', up],
+  [manager, '/admin/orders', 'num(/Placed\\s+(\\d+)/)', 'manager orders "Placed"', up],
 ], async () => {
   sessionId = (await call('POST', '/floor/sessions', { tableId: t2.id, guestCount: 2 }, priya.token)).id;
   await call('POST', '/floor/orders', { sessionId, items: [{ dishId: orderDish.id, qty: 1, guestNo: 1 }] }, priya.token);
@@ -109,8 +109,8 @@ await step(1, 'place order', [
 
 // 2. claim (the chef starts cooking it)
 await step(2, 'claim', [
-  [manager, '/kitchen', 'num(/Cooking\\s+(\\d+)/)', 'manager kitchen display "Cooking"', up],
-  [manager, '/orders', 'num(/Cooking\\s+(\\d+)/)', 'manager orders "Cooking"', up],
+  [manager, '/admin/kitchen', 'num(/Cooking\\s+(\\d+)/)', 'manager kitchen display "Cooking"', up],
+  [manager, '/admin/orders', 'num(/Cooking\\s+(\\d+)/)', 'manager orders "Cooking"', up],
 ], async () => {
   const q = await call('GET', '/kitchen/queue', undefined, ravi.token);
   itemId = q.waiting.find((i) => i.table === 'T2').id;
@@ -119,57 +119,57 @@ await step(2, 'claim', [
 
 // 3. ready (food ready: the table's waiter gets an alert)
 await step(3, 'ready', [
-  [priya, '/w/alerts', 'num(/Needs someone\\s+(\\d+)/)', 'waiter alerts "Needs someone"', up],
-  [manager, '/orders', 'num(/Ready\\s+(\\d+)/)', 'manager orders "Ready"', up],
+  [priya, '/staff/w/alerts', 'num(/Needs someone\\s+(\\d+)/)', 'waiter alerts "Needs someone"', up],
+  [manager, '/admin/orders', 'num(/Ready\\s+(\\d+)/)', 'manager orders "Ready"', up],
 ], async () => { await call('POST', `/kitchen/items/${itemId}/ready`, {}, ravi.token); });
 
 // 4. serve (the waiter serves it)
 await step(4, 'serve', [
-  [manager, '/dashboard', 'num(/Served\\s+(\\d+)/)', 'manager dashboard "Served"', up],
-  [manager, '/orders', 'num(/Served\\s+(\\d+)/)', 'manager orders "Served"', up],
+  [manager, '/admin/dashboard', 'num(/Served\\s+(\\d+)/)', 'manager dashboard "Served"', up],
+  [manager, '/admin/orders', 'num(/Served\\s+(\\d+)/)', 'manager orders "Served"', up],
 ], async () => { await call('POST', `/floor/items/${itemId}/served`, {}, priya.token); });
 
 // 5. take alert (Rahul takes the guest call that was passed on to the area)
 const rahulTasks = await call('GET', '/team/tasks', undefined, rahul.token);
 taskId = rahulTasks.tasks.find((t) => t.table === 'T9' && t.kind === 'call' && t.status === 'open')?.id;
 await step(5, 'take alert', [
-  [priya, '/w/alerts', 'count(/On it/g)', 'other waiter alerts ("On it" buttons)', down],
-  [manager, '/notifications', 'count(/T9 · /g)', 'manager notifications (T9 call)', down],
+  [priya, '/staff/w/alerts', 'count(/On it/g)', 'other waiter alerts ("On it" buttons)', down],
+  [manager, '/admin/notifications', 'count(/T9 · /g)', 'manager notifications (T9 call)', down],
 ], async () => { await call('POST', `/team/tasks/${taskId}/take`, {}, rahul.token); });
 
 // 6. break (a chef goes on break)
 await step(6, 'break', [
-  [manager, '/shifts', 'count(/On break/g)', 'manager shifts "On break"', up],
-  [ravi, '/c', String.raw`(t.match(/(On duty|On break)\s+Ravi Kumar/) ?? [])[1] ?? ''`, 'chef own header', changed],
+  [manager, '/admin/shifts', 'count(/On break/g)', 'manager shifts "On break"', up],
+  [ravi, '/staff/c', String.raw`(t.match(/(On duty|On break)\s+Ravi Kumar/) ?? [])[1] ?? ''`, 'chef own header', changed],
 ], async () => { await call('PATCH', `/team/staff/${ravi.staff.id}`, { onBreak: true }, ravi.token); });
 await call('PATCH', `/team/staff/${ravi.staff.id}`, { onBreak: false }, ravi.token);   // back on duty for the rest of the run
 await sleep(500);
 
 // 7. toggle stock (a dish goes out of stock)
 await step(7, 'toggle stock', [
-  [manager, '/menu', 'num(/(\\d+) out of stock/)', 'manager menu "out of stock"', up],
-  [ravi, '/c/stock', `(t.match(/${stockDish.name}\\s+(\\S+ ?\\S*)/) ?? [])[1] ?? ''`, 'chef stock screen', changed],
+  [manager, '/admin/menu', 'num(/(\\d+) out of stock/)', 'manager menu "out of stock"', up],
+  [ravi, '/staff/c/stock', `(t.match(/${stockDish.name}\\s+(\\S+ ?\\S*)/) ?? [])[1] ?? ''`, 'chef stock screen', changed],
 ], async () => { await call('PATCH', `/kitchen/dishes/${stockDish.id}/stock`, { available: false }, ravi.token); });
 await call('PATCH', `/kitchen/dishes/${stockDish.id}/stock`, { available: true }, ravi.token);
 await sleep(500);
 
 // 8. add dish (the manager adds a dish to the menu)
 await step(8, 'add dish', [
-  [manager, '/menu', `t.includes(${JSON.stringify(newName)})`, 'manager menu', changed],
-  [priya, '/w/take-order', `t.includes(${JSON.stringify(newName)})`, 'waiter take-order menu', changed],
+  [manager, '/admin/menu', `t.includes(${JSON.stringify(newName)})`, 'manager menu', changed],
+  [priya, '/staff/w/take-order', `t.includes(${JSON.stringify(newName)})`, 'waiter take-order menu', changed],
 ], async () => { await call('POST', '/manage/dishes', { categoryId: categories[0].id, stationId: tandoor, name: newName, price: 15000, veg: true, prepMinutes: 10 }, manager.token); });
 
 // 9. close bill (the waiter takes payment for T2)
 await step(9, 'close bill', [
-  [manager, '/billing', 'num(/(\\d+) bills today/)', 'manager billing "bills today"', up],
-  [manager, '/tables', 'num(/Free tables\\s+(\\d+)/)', 'manager tables "Free tables"', up],
+  [manager, '/admin/billing', 'num(/(\\d+) bills today/)', 'manager billing "bills today"', up],
+  [manager, '/admin/tables', 'num(/Free tables\\s+(\\d+)/)', 'manager tables "Free tables"', up],
 ], async () => { await call('POST', `/floor/sessions/${sessionId}/pay`, { method: 'cash' }, priya.token); });
 
 // 10. move table (T6 moves to another area and gets more seats)
 const other = areas.find((a) => a.id !== t6.areaId) ?? areas[0];
 await step(10, 'move table', [
-  [manager, '/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'manager tables (T6 seats)', changed],
-  [priya, '/w/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'waiter tables (T6 seats)', changed],
+  [manager, '/admin/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'manager tables (T6 seats)', changed],
+  [priya, '/staff/w/tables', 'num(/T6\\s+Free\\s+(\\d+) seats/)', 'waiter tables (T6 seats)', changed],
 ], async () => { await call('PATCH', `/floor/tables/${t6.id}`, { areaId: other.id, seats: 9 }, manager.token); });
 
 console.log(fails ? `\n${fails} check(s) failed` : '\nAll stale-data checks passed');

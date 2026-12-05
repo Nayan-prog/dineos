@@ -2,7 +2,7 @@ import {
   pgTable, pgEnum, serial, integer, text, boolean, timestamp, jsonb, uniqueIndex, index, primaryKey, check,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import { ALL_ON, type Branding, type Features } from '@dineos/shared';
+import { ALL_ON, type Branding, type Features, type LandingContent } from '@dineos/shared';
 
 export const roleEnum = pgEnum('role', ['owner', 'manager', 'admin', 'waiter', 'chef']);
 export const itemStatusEnum = pgEnum('item_status', ['waiting', 'cooking', 'ready', 'served', 'cancelled']);
@@ -33,6 +33,10 @@ export const restaurants = pgTable('restaurants', {
   features: jsonb('features').$type<Features>().notNull().default(ALL_ON),
   /** logo, colours, font, radius (filled in by later phases) */
   branding: jsonb('branding').$type<Branding>().notNull().default({}),
+  /** which set of screens the restaurant uses: base | modern | classic (ui/themes/<name>) */
+  theme: text('theme').notNull().default('base'),
+  /** content of the restaurant's own website (hero, about, hours, gallery...) */
+  landing: jsonb('landing').$type<LandingContent>().notNull().default({}),
   /** Cloudflare DNS record id of <slug>-dineos (null until it is created; see the platform panel's "Retry DNS") */
   dnsRecordId: text('dns_record_id'),
   /** feature set it was created with: full, basic, cafe */

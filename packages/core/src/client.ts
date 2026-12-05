@@ -21,10 +21,12 @@ export type ClientConfig = {
 export function createClient(cfg: ClientConfig): Api {
   return async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
     const token = opts.token === undefined ? cfg.getToken() : opts.token;
+    // a FormData (file upload) goes as it is; the runtime sets its content type
+    const form = typeof (opts.body as { append?: unknown } | null | undefined)?.append === 'function';
     const res = await rt.fetch(cfg.baseUrl + path, {
       method: opts.method ?? (opts.body ? 'POST' : 'GET'),
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      headers: { ...(form ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: opts.body ? (form ? (opts.body as object) : JSON.stringify(opts.body)) : undefined,
     });
     const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string } | null;
     if (res.status === 401 && opts.token === undefined) cfg.onAuthLost();

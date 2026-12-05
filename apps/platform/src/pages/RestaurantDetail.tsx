@@ -5,8 +5,9 @@ import { FEATURES, PLANS, type Plan } from '@dineos/shared';
 import { api } from '../api';
 import { ago, btn, btnDanger, btnGhost, Confirm, CopyButton, Empty, input, label, PageHead, Section, Status } from '../ui';
 import { AuditList } from './Audit';
+import { RestaurantLook } from './RestaurantLook';
 
-const TABS = ['Overview', 'Features', 'Status', 'Users', 'Address & DNS', 'Audit'] as const;
+const TABS = ['Overview', 'Features', 'Status', 'Users', 'Address & DNS', 'Look & website', 'Audit'] as const;
 type Tab = (typeof TABS)[number];
 const FEATURE_LABEL: Record<string, string> = { qrOrdering: 'QR ordering', kitchenQueue: 'Kitchen queue', alerts: 'Waiter alerts', shifts: 'Shifts & breaks', analytics: 'Analytics', billing: 'Billing', delivery: 'Delivery', onlinePayments: 'Online payments' };
 
@@ -30,6 +31,7 @@ export default function RestaurantDetail() {
       {tab === 'Status' && <StatusTab t={t} done={done} />}
       {tab === 'Users' && <UsersTab t={t} />}
       {tab === 'Address & DNS' && <DnsTab t={t} done={done} />}
+      {tab === 'Look & website' && <RestaurantLook id={t.id} />}
       {tab === 'Audit' && <AuditList restaurantId={t.id} />}
     </>
   );

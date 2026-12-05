@@ -12,10 +12,16 @@
     "db:reset": "pnpm --filter @dineos/api db:reset",
     "platform:admin": "pnpm --filter @dineos/api platform:admin",
     "lint": "eslint apps/web/src packages/core/src",
-    "test:stale": "node scripts/stale-data.mjs"
+    "test:stale": "node scripts/stale-data.mjs",
+    "ui:manifest": "node scripts/ui-manifest.mjs",
+    "test:tenants": "node scripts/tenant-shots.mjs",
+    "test:parity": "node scripts/tenant-parity.mjs",
+    "test:bundle": "node scripts/bundle-check.mjs"
   },
   "devDependencies": {
     "eslint": "^9.39.5",
+    "pixelmatch": "^5.3.0",
+    "pngjs": "^7.0.0",
     "turbo": "^2.3.3",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.74.0"

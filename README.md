@@ -85,6 +85,12 @@ pnpm db:reset                         # wipe and reseed
 
 `packages/core` (`@dineos/core`) holds all the logic that is not drawing: the API client, live updates, query keys, one hook per job (`useKitchenQueue`, `useClaimItems`, `useTables`, `usePayBill`...), permissions (`can`, `canSeeMoney`), formatting and the pure helpers the screens use. The web pages only draw and call these hooks; `pnpm lint` fails if a page imports the API client, calls `fetch` or uses `useQuery` directly. Core has no browser or React Native code, so the staff app can use it later. Web creates it once in `apps/web/src/app.tsx` with its own storage adapter (`apps/web/src/adapters.ts`).
 
+## Each restaurant its own look
+
+Every screen of the restaurant app has a name (`apps/web/src/screens.ts`). For each screen the app picks the first file that exists: `ui/tenants/<slug>/<Name>.tsx` (made only for one restaurant), then `ui/themes/<theme>/<Name>.tsx` (base, modern, classic), then `ui/base/<Name>.tsx`. Only the chosen file is downloaded. Screens take their data from `@dineos/core` hooks, so a new look never touches the logic.
+Colours, font, corner radius and density are design tokens (`docs/design-tokens.md`); a restaurant's website (`/` and `/menu`) is filled from its landing content. The platform panel's **Look & website** tab sets the theme, tokens and content with a live preview; owners edit their website text and logo in Settings. Pictures are uploaded to `/uploads` (set `UPLOADS_DIR` to keep them elsewhere; nginx must proxy `/uploads`).
+After adding or removing a theme or tenant screen run `pnpm ui:manifest` (the platform panel lists a restaurant's own screens from it). Checks: `pnpm test:tenants` (three restaurants must look different), `pnpm test:parity` (same actions behave the same), `pnpm test:bundle` (no restaurant downloads another's screens), `pnpm test:stale`.
+
 ## How the important rules work
 
 - **Roles.** Owner and Manager see everything. Admin runs operations but the API strips every money field (`stripMoney` in `packages/shared`). Waiters only see and work their own tables. Chefs only see their station.

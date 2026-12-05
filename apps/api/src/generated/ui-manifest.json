@@ -1,0 +1,18 @@
+{
+  "themes": {
+    "classic": [
+      "Landing",
+      "PublicMenu"
+    ],
+    "modern": [
+      "AdminDashboard",
+      "AdminLayout",
+      "Landing"
+    ]
+  },
+  "tenants": {
+    "demo": [
+      "Landing"
+    ]
+  }
+}

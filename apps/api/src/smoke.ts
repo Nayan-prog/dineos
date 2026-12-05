@@ -5,6 +5,9 @@
  * TENANT_SUFFIX=-dineos.localhost and a short TENANT_CACHE_MS (e.g. 300) so status / feature changes show up quickly.
  */
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { sql } from './db/client.js';
@@ -466,7 +469,81 @@ async function phase2() {
   ok((await call('GET', '/auth/me', undefined, owner, PRODUCT)).status === 404, 'product address serves no restaurant routes');
 }
 
+// ---------- Phase 4: themes, landing content, public menu, uploads, look & website ----------
+async function phase4() {
+  console.log('— per-restaurant UI: themes, website content, uploads —');
+  const TESTCAFE = 'testcafe' + SUFFIX;
+  // /api/tenant carries the theme, the design tokens and the landing content
+  const d = await call('GET', '/tenant'), x = await call('GET', '/tenant', undefined, undefined, XYZ), tc = await call('GET', '/tenant', undefined, undefined, TESTCAFE);
+  ok(d.theme === 'base' && d.landing.heroTitle === 'Spice Garden' && Array.isArray(d.landing.highlightDishIds) && d.city === 'Pune', '/api/tenant (demo): theme base, landing content, city');
+  ok(x.theme === 'modern' && x.branding.primary === '#10b981' && x.branding.font === 'Poppins' && x.branding.radius === 'lg', '/api/tenant (xyz): theme modern with its colours, font and radius');
+  ok(tc.theme === 'classic' && tc.branding.background === '#faf6ef' && tc.branding.density === 'compact' && tc.plan === 'cafe', '/api/tenant (testcafe): theme classic, light colours, compact density');
+  ok(!('id' in d) && !('dnsRecordId' in d) && !('createdAt' in d) && ['name', 'slug', 'plan', 'features', 'branding', 'theme', 'landing', 'city', 'address'].every((k) => k in d), '/api/tenant does not leak internal fields');
+
+  // public menu: no sign-in, only available dishes, no empty categories
+  const pm = await call('GET', '/site/menu', undefined, undefined, XYZ);
+  const pmDishes = pm.flatMap((c: any) => c.dishes);
+  ok(Array.isArray(pm) && pmDishes.length >= 5 && pm.every((c: any) => c.dishes.length > 0), 'public menu: categories with dishes, no sign-in needed');
+  const xOwnerTok = xOwner;
+  const victim = pmDishes[0];
+  await onXyz('PATCH', `/kitchen/dishes/${victim.id}/stock`, { available: false }, xOwnerTok);
+  ok(!(await call('GET', '/site/menu', undefined, undefined, XYZ)).flatMap((c: any) => c.dishes).some((dd: any) => dd.id === victim.id), 'public menu hides a dish that is out of stock');
+  await onXyz('PATCH', `/kitchen/dishes/${victim.id}/stock`, { available: true }, xOwnerTok);
+  ok((await call('GET', '/site/menu', undefined, undefined, PRODUCT)).status === 404 && (await call('GET', '/site/menu', undefined, undefined, PLATFORM)).status === 404, 'public menu is for restaurant addresses only');
+
+  // owner edits the website content and logo (not theme, not overrides)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const upload = (token: string, host: string, bytes: Buffer, filename: string, path = '/manage/upload') => new Promise<any>((resolve, reject) => {
+    const boundary = '----smoke' + Math.random().toString(36).slice(2);
+    const body = Buffer.concat([Buffer.from(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${filename}"\r\ncontent-type: application/octet-stream\r\n\r\n`), bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    const req = http.request(API + path, { method: 'POST', headers: { host, authorization: 'Bearer ' + token, 'content-type': 'multipart/form-data; boundary=' + boundary, 'content-length': body.length, 'x-real-ip': ipOf(host) } }, (res) => {
+      let buf = ''; res.on('data', (c) => (buf += c)); res.on('end', () => { let j: any = {}; try { j = JSON.parse(buf); } catch { /* */ } resolve({ status: res.statusCode, ...j }); });
+    });
+    req.on('error', reject); req.write(body); req.end();
+  });
+  const ipOf = (_host: string) => '10.30.0.1';
+  const up = await upload(owner, DEMO, png, 'logo.png');
+  ok(up.status === 201 && /^\/uploads\/\d+\/[\w-]+\.png$/.test(up.url), 'owner uploads a logo: stored under /uploads/<restaurant>/');
+  const served = await new Promise<any>((resolve) => http.get(API.replace(/\/api$/, '') + up.url, { headers: { host: DEMO } }, (res) => { const parts: Buffer[] = []; res.on('data', (c) => parts.push(c)); res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], len: Buffer.concat(parts).length, nosniff: res.headers['x-content-type-options'] })); }));
+  ok(served.status === 200 && served.type === 'image/png' && served.len === png.length && served.nosniff === 'nosniff', 'the uploaded picture is served with the right type');
+  ok((await upload(owner, DEMO, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), 'logo.svg')).status === 400, 'an SVG (could carry a script) is refused');
+  ok((await upload(owner, DEMO, Buffer.from('not an image at all'), 'logo.png')).status === 400, 'a file that is not really an image is refused, whatever its name says');
+  ok((await upload(owner, DEMO, Buffer.concat([png, Buffer.alloc(2.2 * 1024 * 1024)]), 'big.png')).status === 413, 'an image over 2 MB is refused');
+  ok((await upload(priya, DEMO, png, 'logo.png')).status === 403, 'a waiter cannot upload');
+  const before = await call('GET', '/tenant');
+  const saved = await call('PATCH', '/manage/website', { landing: { heroTitle: 'Spice Garden, FC Road', phone: '+91 90000 11111' }, logoUrl: up.url }, owner);
+  const after = await call('GET', '/tenant');
+  ok(saved.landing.heroTitle === 'Spice Garden, FC Road' && after.landing.heroTitle === 'Spice Garden, FC Road' && after.landing.about === before.landing.about && after.branding.logoUrl === up.url, 'owner saves website content and logo; it shows on /api/tenant at once; fields not sent stay');
+  ok((await call('PATCH', '/manage/website', { landing: { mapLink: 'javascript:alert(1)' } }, owner)).status === 400, 'a javascript: link is refused');
+  ok((await call('PATCH', '/manage/website', { landing: { heroTitle: 'x'.repeat(500) } }, owner)).status === 400, 'too-long text is refused');
+  ok((await call('PATCH', '/manage/website', { theme: 'modern' }, owner)).status === 400, 'the owner cannot set the theme (the platform team does)');
+  ok((await call('PATCH', '/manage/website', { landing: { heroTitle: 'Nope' } }, priya)).status === 403, 'a waiter cannot edit the website');
+  await call('PATCH', '/manage/website', { landing: { heroTitle: before.landing.heroTitle, phone: before.landing.phone }, logoUrl: '' }, owner);
+  ok(!(await call('GET', '/tenant')).branding.logoUrl, 'the logo can be removed');
+
+  // platform: look & website
+  const pLogin = await call('POST', '/platform/login', { email: process.env.PLATFORM_ADMIN_EMAIL ?? 'admin@dineos.test', password: process.env.PLATFORM_ADMIN_PASSWORD ?? 'platformpass1' }, undefined, PLATFORM, { 'x-real-ip': '10.31.0.9' });
+  const PT = pLogin.token as string;
+  const PL = (method: string, path: string, body?: unknown) => call(method, '/platform' + path, body, PT, PLATFORM, { 'x-real-ip': '10.31.0.9' });
+  const tenants = (await PL('GET', '/tenants')).tenants;
+  const xyzId = tenants.find((t: any) => t.slug === 'xyz').id, cafeId = tenants.find((t: any) => t.slug === 'testcafe').id;
+  const look = await PL('GET', `/tenants/${xyzId}/look`);
+  const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'generated', 'ui-manifest.json'), 'utf8'));
+  ok(look.theme === 'modern' && look.branding.font === 'Poppins' && Array.isArray(look.themes) && look.themes.some((t: any) => t.name === 'classic') && look.url.includes('xyz' + SUFFIX), 'platform: look of a restaurant (theme, tokens, themes, address)');
+  ok(JSON.stringify((await PL('GET', `/tenants/${tenants.find((t: any) => t.slug === 'demo').id}/look`)).overrides) === JSON.stringify(manifest.tenants.demo ?? []) && (manifest.tenants.demo ?? []).length > 0, 'platform: lists the screens the demo restaurant overrides (from the generated manifest)');
+  const nAudit = (await sql`select count(*)::int as n from platform_audit_log where action = 'restaurant.look'`)[0].n as number;
+  const lookPatch = await PL('PATCH', `/tenants/${cafeId}/look`, { theme: 'base', branding: { primary: '#123456', font: 'Lora' } });
+  const t2 = await call('GET', '/tenant', undefined, undefined, TESTCAFE);
+  ok(lookPatch.theme === 'base' && t2.theme === 'base' && t2.branding.primary === '#123456' && !t2.branding.background, 'platform changes theme and tokens: live on /api/tenant at once (branding replaced whole)');
+  ok(((await sql`select count(*)::int as n from platform_audit_log where action = 'restaurant.look'`)[0].n as number) === nAudit + 1, 'audit row written: restaurant.look');
+  ok((await PL('PATCH', `/tenants/${cafeId}/look`, { theme: 'neon' })).status === 400 && (await PL('PATCH', `/tenants/${cafeId}/look`, { branding: { primary: 'red' } })).status === 400 && (await PL('PATCH', `/tenants/${cafeId}/look`, { branding: { font: 'Comic Sans' } })).status === 400, 'platform: unknown theme, bad colour and unknown font are refused');
+  await PL('PATCH', `/tenants/${cafeId}/look`, { theme: 'classic', branding: tc.branding, landing: tc.landing });   // put testcafe back
+  ok((await upload(PT, PLATFORM, png, 'hero.png', `/platform/tenants/${cafeId}/upload`)).status === 201, 'platform uploads a picture for a restaurant');
+  ok((await call('PATCH', `/platform/tenants/${cafeId}/look`, { theme: 'base' }, owner, PLATFORM)).status === 401, 'a restaurant owner token cannot change a look');
+}
+
 await phase2();
+await phase4();
 await sql.end();
 
 console.log(`\n${failures ? failures + ' check(s) failed' : 'All checks passed'}`);

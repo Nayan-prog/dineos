@@ -1,5 +1,6 @@
 // The web side of @dineos/core: the things core may not touch itself (localStorage, location, document).
 import type { CoreOptions, Storage } from '@dineos/core';
+import { pausedStore } from './paused';
 
 /** Where core keeps the saved sign-in: this browser's localStorage */
 export const webStorage: Storage = {
@@ -16,12 +17,10 @@ export const baseUrl = API_URL ?? '/api';
 /** ws://host or wss://host, unless the API lives somewhere else */
 export const wsUrl = (API_URL ?? '').replace(/^http/, 'ws').replace(/\/api$/, '') || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
 
-/** Signed out by the server: back to the sign-in page */
-const onAuthLost = () => { if (!location.pathname.startsWith('/login')) location.href = '/login'; };
+/** Signed out by the server: back to the right sign-in page */
+const onAuthLost = () => { const here = location.pathname; if (here === '/staff' || here === '/admin/login') return; location.href = here.startsWith('/staff') ? '/staff' : '/admin/login'; };
 
-/** This restaurant is switched off: plain message (the real design comes in a later phase) */
-const onPaused = () => {
-  document.body.replaceChildren(Object.assign(document.createElement('p'), { textContent: 'This restaurant is paused', style: 'padding:48px 24px;text-align:center;font:16px Inter,system-ui,sans-serif' }));
-};
+/** This restaurant is switched off: the app shows the Paused screen */
+const onPaused = () => pausedStore.set();
 
 export const coreOptions: CoreOptions = { baseUrl, wsUrl, storage: webStorage, onAuthLost, onPaused };

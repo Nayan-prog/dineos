@@ -12,7 +12,7 @@ const AFFECTS: Record<LiveEvent['type'], readonly (readonly unknown[])[]> = {
   'task.updated': [qk.tasks(), qk.dashboard(), qk.activity(), qk.tables(), ['table']],
   'table.updated': [qk.tables(), ['table'], qk.dashboard(), qk.orders(), qk.bills(), ['bill'], qk.activity(), qk.myStats(), ['g-session'], qk.staff()],
   'staff.updated': [qk.kitchenQueue(), qk.staff(), qk.me(), qk.tables(), qk.dashboard(), qk.tasks(), qk.activity()],
-  'menu.updated': [qk.menu(), qk.stock(), qk.activity(), ['g-table']],
+  'menu.updated': [qk.menu(), qk.publicMenu(), qk.stock(), qk.activity(), ['g-table']],
   'settings.updated': [qk.settings(), qk.me(), qk.tenant(), qk.staff(), qk.dashboard()],
   'areas.updated': [qk.areas(), qk.tables()],
 };

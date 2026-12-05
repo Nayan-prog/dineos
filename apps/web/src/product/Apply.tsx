@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { usePublicSite } from '@dineos/core';
 import { A } from './main';
 
-const input = 'w-full h-11.5 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue';
+const input = 'w-full h-11.5 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent';
 const label = 'flex flex-col gap-1.5 text-[13px] text-muted';
 const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '');
 
@@ -66,7 +66,7 @@ export function Apply() {
           <label className={label}>City<input className={input} value={f.city} onChange={set('city')} maxLength={80} /></label>
         </div>
         <label className={label}>Wanted address
-          <div className="flex items-center rounded-[12px] border border-edge bg-chip focus-within:border-blue">
+          <div className="flex items-center rounded-brand-12 border border-edge bg-chip focus-within:border-accent">
             <input className="flex-1 min-w-0 h-11.5 px-3.5 bg-transparent [outline:0] text-fg" value={f.wantedSlug} onChange={(e) => { setSlugEdited(true); setF({ ...f, wantedSlug: e.target.value.toLowerCase() }); }} required maxLength={30} placeholder="spicegarden" autoCapitalize="none" spellCheck={false} />
             <span className="pr-3.5 text-dim text-[13px] whitespace-nowrap">-dineos.scaleagee.com</span>
           </div>
@@ -74,7 +74,7 @@ export function Apply() {
         </label>
         <label className={label}>Message (optional)<textarea className={input + ' h-24 py-3 resize-none'} value={f.message} onChange={set('message')} maxLength={1000} placeholder="How many tables, what you need…" /></label>
         {err && <div className="text-red text-[13.5px]" role="alert">{err}</div>}
-        <button className="h-12 rounded-[24px] border-0 bg-blue2 text-[#fff] font-semibold text-[15px] active:enabled:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]" disabled={busy || check.state === 'bad'}>{busy ? 'Sending…' : 'Send application'}</button>
+        <button className="h-12 rounded-brand-24 border-0 bg-brand text-brand-fg font-semibold text-[15px] active:enabled:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]" disabled={busy || check.state === 'bad'}>{busy ? 'Sending…' : 'Send application'}</button>
       </form>
     </div>
   );

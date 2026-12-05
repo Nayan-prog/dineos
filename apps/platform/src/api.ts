@@ -14,10 +14,11 @@ export class ApiError extends Error { constructor(public status: number, message
 /** Calls /api/platform/<path> with the platform token. A 401 signs you out. */
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; anon?: boolean } = {}): Promise<T> {
   const token = opts.anon ? null : session.get()?.token;
+  const form = typeof FormData !== 'undefined' && opts.body instanceof FormData; // a file upload goes as it is
   const res = await fetch('/api/platform' + path, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    headers: { ...(form ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: 'Bearer ' + token } : {}) },
+    body: opts.body === undefined ? undefined : form ? (opts.body as FormData) : JSON.stringify(opts.body),
   });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && !opts.anon) { session.clear(); if (!location.pathname.startsWith('/login')) location.href = '/login'; }

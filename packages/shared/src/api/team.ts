@@ -1,7 +1,8 @@
 // Response types for the /api/team endpoints (alerts, staff and shifts, restaurant settings, activity, stats).
 // Routes annotate their replies with these (out<Type> / reply<Type>); @dineos/core hooks return them. Timestamps are ISO strings.
 import type { Role, TaskKind } from '../index';
-import type { Branding, Features } from '../features';
+import type { Features } from '../features';
+import type { BrandingTokens as Branding } from '../branding';
 import type { Station } from './kitchen';
 
 export type AlertStatus = 'open' | 'taken' | 'done';

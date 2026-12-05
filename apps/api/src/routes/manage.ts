@@ -1,14 +1,15 @@
 import { Hono } from 'hono';
 import { and, asc, desc, eq, gte, inArray, ne, sql as dsql } from 'drizzle-orm';
 import { z } from 'zod';
-import { dishInput, type Analytics, type Category, type Customer, type Dashboard, type DishRecord } from '@dineos/shared';
+import { brandingInput, dishInput, landingInput, type UploadResult, type WebsiteResult, type Analytics, type Category, type Customer, type Dashboard, type DishRecord } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { fail, log } from '../lib/service.js';
 import { out, reply } from '../lib/util.js';
 import { emit, room } from '../lib/live.js';
-import { requireFeature, rid } from '../lib/tenant.js';
+import { clearTenantCache, requireFeature, rid } from '../lib/tenant.js';
+import { saveUpload, UploadError } from '../lib/uploads.js';
 
 /** Manager team: dashboard, analytics, menu editing. Money is stripped for Admin by out(). */
 export const manage = new Hono();
@@ -179,4 +180,26 @@ manage.get('/customers', async (c) => {
     spend: dsql<number>`coalesce((select sum(b.total) from bills b join table_sessions ts on ts.id = b.session_id where ts.customer_id = ${s.customers.id} and ts.restaurant_id = ${rid(c)}),0)::int` })
     .from(s.customers).where(inArray(s.customers.id, db.select({ id: s.sessions.customerId }).from(s.sessions).where(eq(s.sessions.restaurantId, rid(c))) as any)).orderBy(desc(s.customers.visits)).limit(100);
   return out<Customer[]>(c, rows);
+});
+
+// ---------- the restaurant's own website (owner and manager; theme and screen overrides are the platform team's) ----------
+/** Upload a picture (logo, hero, gallery): multipart form field "file" (PNG, JPG, WebP or GIF, up to 2 MB). Returns its address. */
+manage.post('/upload', requireStaff('owner', 'manager'), async (c) => {
+  const body = await c.req.parseBody();
+  try { return reply<UploadResult>(c, { url: await saveUpload(rid(c), body['file']) }, 201); }
+  catch (e) { if (e instanceof UploadError) fail(e.status, e.message); throw e; }
+});
+
+/** Change the website content and the logo. Sent fields replace the stored ones; fields that are not sent stay as they are. */
+manage.patch('/website', requireStaff('owner', 'manager'), zValidator('json', z.object({ landing: landingInput.optional(), logoUrl: brandingInput.shape.logoUrl }).strict()), async (c) => {
+  const v = c.req.valid('json');
+  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
+  const landing = v.landing ? { ...r.landing, ...v.landing } : r.landing;
+  const { logoUrl: _old, ...rest } = r.branding;
+  const logoUrl = v.logoUrl === undefined ? r.branding.logoUrl : v.logoUrl || undefined;
+  const branding = { ...rest, ...(logoUrl ? { logoUrl } : {}) };
+  await db.update(s.restaurants).set({ landing, branding }).where(eq(s.restaurants.id, rid(c)));
+  clearTenantCache(rid(c));
+  emit([room.all(rid(c))], { type: 'settings.updated' });
+  return reply<WebsiteResult>(c, { landing, logoUrl: logoUrl ?? null });
 });

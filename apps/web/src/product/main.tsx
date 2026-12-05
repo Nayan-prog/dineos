@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createCore, CoreProvider } from '@dineos/core';
 import { coreOptions } from '../adapters';
+import { applyBranding } from '../branding';
 import { Home } from './Home';
 import { Apply } from './Apply';
 import { Find } from './Find';
@@ -23,7 +24,7 @@ function Site() {
         <A to="/" className="font-brand font-bold text-[22px]">DineOS</A>
         <nav className="flex items-center gap-6 text-muted phone:gap-4">
           <A to="/find" className="hover:text-fg [transition:color_var(--t-base)_var(--ease)] phone:text-[13px]">Find your restaurant</A>
-          <A to="/apply" className="h-10 px-5 rounded-[20px] bg-blue2 text-[#fff] font-semibold inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply</A>
+          <A to="/apply" className="h-10 px-5 rounded-brand-20 bg-brand text-brand-fg font-semibold inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply</A>
         </nav>
       </header>
       <main key={path} className="flex-1 [animation:page-in_var(--t-base)_var(--ease)]">{page}</main>
@@ -34,4 +35,5 @@ function Site() {
 
 // the product site has no sign-in, but it uses the same core for its calls (address check, apply, find)
 const core = createCore(coreOptions);
+void applyBranding(undefined);   // the default look and its brand font
 createRoot(document.getElementById('root')!).render(<StrictMode><CoreProvider core={core}><Site /></CoreProvider></StrictMode>);

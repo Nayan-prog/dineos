@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { db, sql, schema as s } from './client.js';
 import { token } from '../lib/util.js';
 import { eq } from 'drizzle-orm';
+import { applyTemplate } from '../lib/templates.js';
 
 const hash = (p: string) => bcrypt.hashSync(p, 8);
 const minsAgo = (m: number) => new Date(Date.now() - m * 60000);
@@ -152,7 +153,15 @@ await db.insert(s.activity).values([
 
 // ---------- restaurant 2: "xyz" (small, for testing that restaurants cannot see each other) ----------
 // Its waiter has the same phone number as the demo waiter (different PIN), which is allowed now that phone numbers are unique per restaurant.
-const [xr] = await db.insert(s.restaurants).values({ name: 'XYZ Kitchen', city: 'Mumbai', address: 'Linking Road, Mumbai', slug: 'xyz' }).returning();
+// "xyz" uses the modern theme with its own colours and font
+const [xr] = await db.insert(s.restaurants).values({
+  name: 'XYZ Kitchen', city: 'Mumbai', address: 'Linking Road, Mumbai', slug: 'xyz', theme: 'modern',
+  branding: { primary: '#10b981', accent: '#6ee7b7', background: '#0c1f17', surface: '#133326', text: '#ecfdf5', font: 'Poppins', radius: 'lg', density: 'comfortable' },
+  landing: {
+    heroTitle: 'Fire, smoke and good company', heroSubtitle: 'Grills, burgers and cold drinks on Linking Road', about: 'XYZ Kitchen is a small grill house in Bandra. Everything is cooked to order over charcoal and served to your table.',
+    hours: 'Every day  12:00 to 00:00', address: 'Linking Road, Bandra, Mumbai', phone: '+91 98200 00000', mapLink: 'https://maps.google.com/?q=Linking+Road+Mumbai', social: { instagram: 'https://instagram.com/xyzkitchen' },
+  },
+}).returning();
 const xAreas = await db.insert(s.areas).values([{ restaurantId: xr.id, name: 'Floor', sort: 1 }, { restaurantId: xr.id, name: 'Patio', sort: 2 }]).returning();
 const xStations = await db.insert(s.stations).values(['Grill', 'Bar'].map((name) => ({ restaurantId: xr.id, name }))).returning();
 const xTables = await db.insert(s.tables).values(['X1', 'X2', 'X3', 'X4', 'X5', 'X6'].map((code, i) => ({ restaurantId: xr.id, areaId: xAreas[i < 4 ? 0 : 1].id, code, seats: 4, shape: 'square' as const, qrToken: token() }))).returning();
@@ -184,6 +193,37 @@ await db.insert(s.tenantRequests).values([
   { restaurantName: 'Cloud Tiffin', ownerName: 'Ravi Menon', phone: '9890000003', email: 'ravi@cloudtiffin.example', city: 'Bengaluru', wantedSlug: 'cloudtiffin', message: 'Delivery only, no dining room.', status: 'planning', plan: 'basic', followUpAt: daysFromNow(2), createdAt: minsAgo(60 * 80) },
 ]);
 
+// ---------- restaurant 3: "testcafe" (classic theme, light colours) ----------
+{
+  const [tc] = await db.insert(s.restaurants).values({
+    name: 'Test Cafe', city: 'Pune', address: 'Koregaon Park, Pune', slug: 'testcafe', plan: 'cafe', theme: 'classic',
+    branding: { primary: '#b45309', accent: '#d97706', background: '#faf6ef', surface: '#ffffff', text: '#2b2118', font: 'Playfair Display', radius: 'sm', density: 'compact' },
+    landing: {
+      heroTitle: 'Coffee, slowly', heroSubtitle: 'A quiet cafe in Koregaon Park', about: 'Test Cafe roasts its own beans and bakes every morning. Sit down, order from your table, and stay as long as you like.',
+      hours: 'Mon to Sat  08:00 to 22:00\nSun  09:00 to 20:00', address: 'Lane 5, Koregaon Park, Pune', phone: '+91 98900 00000', mapLink: 'https://maps.google.com/?q=Koregaon+Park+Pune', social: { instagram: 'https://instagram.com/testcafe' },
+    },
+  }).returning();
+  await db.insert(s.tenantDomains).values([{ domain: 'testcafe.localhost', restaurantId: tc.id }]).onConflictDoNothing();
+  await applyTemplate(db, tc.id, 'cafe');
+  const [tArea] = await db.select().from(s.areas).where(eq(s.areas.restaurantId, tc.id));
+  const tStations = await db.select().from(s.stations).where(eq(s.stations.restaurantId, tc.id));
+  const tTables = await db.select().from(s.tables).where(eq(s.tables.restaurantId, tc.id));
+  await db.insert(s.staff).values({ restaurantId: tc.id, name: 'Tara Nair', phone: '9700000003', email: 'owner@testcafe.in', role: 'owner', passwordHash: hash('testpass123') });
+  const [tw] = await db.insert(s.staff).values({ restaurantId: tc.id, name: 'Tia Roy', phone: '9833333331', role: 'waiter', pinHash: hash('6666'), areaId: tArea.id }).returning();
+  await db.insert(s.staff).values({ restaurantId: tc.id, name: 'Cal Dsouza', phone: '9833333332', role: 'chef', pinHash: hash('7777'), stationId: tStations.find((x) => x.name === 'Coffee bar')!.id });
+  await db.insert(s.waiterTables).values(tTables.map((t) => ({ staffId: tw.id, tableId: t.id })));
+}
+
+// the demo restaurant's website: highlights are real dishes
+{
+  const picks = await db.select({ id: s.dishes.id }).from(s.dishes).where(eq(s.dishes.restaurantId, rid)).limit(60);
+  await db.update(s.restaurants).set({ landing: {
+    heroTitle: 'Spice Garden', heroSubtitle: 'North Indian, Chinese and South Indian, from the tandoor to your table', about: 'On FC Road since 2014. A big kitchen with four stations, a terrace for the evenings and a menu that keeps regulars coming back. Scan the QR on your table to order and pay.',
+    highlightDishIds: picks.filter((_, i) => i % 6 === 0).slice(0, 4).map((p) => p.id), hours: 'Mon to Fri  12:00 to 23:00\nSat and Sun  11:00 to 23:30', address: 'FC Road, Pune', phone: '+91 98765 43210',
+    mapLink: 'https://maps.google.com/?q=FC+Road+Pune', social: { instagram: 'https://instagram.com/spicegarden' },
+  } }).where(eq(s.restaurants.id, rid));
+}
+
 console.log(`Seeded Spice Garden (restaurant ${rid}, slug demo) and XYZ Kitchen (slug xyz).
   XYZ owner   owner@xyzkitchen.in / xyzpass123 · waiter 9811111111 PIN 4444 · chef 9822222221 PIN 5555 · QR for X1: /t/${xTables[0].qrToken}
   Owner    owner@spicegarden.in / dineos123
@@ -192,5 +232,6 @@ console.log(`Seeded Spice Garden (restaurant ${rid}, slug demo) and XYZ Kitchen 
   Waiter   Priya 9811111111 · PIN 1111
   Chef     Ravi 9822222221 · PIN 2222
   Table QR for T1: /t/${tbl['T1'].qrToken}
-  ${platformNote} · 3 sample requests`);
+  ${platformNote} · 3 sample requests
+  Test Cafe (slug testcafe, classic theme)  owner@testcafe.in / testpass123 · waiter 9833333331 PIN 6666 · chef 9833333332 PIN 7777`);
 await sql.end();

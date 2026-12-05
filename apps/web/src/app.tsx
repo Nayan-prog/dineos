@@ -1,86 +1,65 @@
-import { StrictMode } from 'react';
+import { StrictMode, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createCore, CoreProvider } from '@dineos/core';
-import { createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider } from '@tanstack/react-router';
+import { ApiError, createCore, CoreProvider, qk, useTenant, type Tenant } from '@dineos/core';
+import { RouterProvider } from '@tanstack/react-router';
 import { coreOptions } from './adapters';
-import { homeFor, Shell, ToastProvider } from './ui';
-import { Login } from './pages/auth/Auth';
-import Dashboard from './pages/manager/Dashboard';
-import { Kitchen, Orders, StationQueues } from './pages/manager/Service';
-import { AddTablePage, TableAddedPage, TableDetail, Tables } from './pages/manager/Tables';
-import { NotificationsPage, ProfilePage } from './pages/manager/mobile';
-import { ChefProfilePage, StationQueuePage, TicketPage } from './pages/chef/mobile';
-import { WaiterBillPage, WaiterOrdersPage, WaiterProfilePage } from './pages/waiter/mobile';
-import { Analytics, Billing, Menu, Settings, Shifts, Staff } from './pages/manager/Manage';
-import { Alerts, TakeOrder, WaiterHome } from './pages/waiter/Waiter';
-import { ChefDone, ChefStock, StationQueue } from './pages/chef/Chef';
-import Guest from './pages/guest/Guest';
+import { applyBranding } from './branding';
+import { pausedStore } from './paused';
+import { installPreview } from './preview';
+import { createAppRouter } from './routes';
+import { Screen, TenantProvider, type ScreenTenant } from './screens';
+import { ToastProvider } from './ui';
 
 // the core is created once, here: the API client, saved sign-in and query cache for the whole app
 const core = createCore(coreOptions);
+const router = createAppRouter(core);
 
-const TEAM = ['owner', 'manager', 'admin'];
-const MONEY = ['owner', 'manager'];
-const FLOOR = ['owner', 'manager', 'admin', 'waiter'];
+type Boot = { tenant: Tenant | null; failed: boolean };
 
-const root = createRootRoute({ component: () => <Outlet /> });
-const page = <P extends string>(path: P, roles: string[], C: React.ComponentType) =>
-  createRoute({ getParentRoute: () => root, path, component: () => <Shell roles={roles}><C /></Shell> });
-const kitchenRoute = createRoute({
-  getParentRoute: () => root, path: '/kitchen',
-  validateSearch: (s: Record<string, unknown>): { station?: number } => (Number(s.station) > 0 ? { station: Number(s.station) } : {}),
-  component: () => <Shell roles={TEAM}><Kitchen /></Shell>,
+/** Ask the API which restaurant this address is before the first screen is drawn, so every screen (and the screen registry) knows it at once */
+async function boot(): Promise<Boot> {
+  try {
+    const tenant = await core.queryClient.fetchQuery({ queryKey: qk.tenant(), queryFn: () => core.api<Tenant>('/tenant'), staleTime: 60_000 });
+    document.title = tenant.name;
+    await applyBranding(tenant.branding);          // colours and font are in place before the first paint
+    return { tenant, failed: false };
+  } catch (e) {
+    // PAUSED sets the paused store through the core's onPaused; any other failure (404: no such restaurant) shows NotFound
+    await applyBranding(undefined);                // paused / not found pages use the default look
+    if (!(e instanceof ApiError && e.code === 'PAUSED')) return { tenant: null, failed: true };
+    return { tenant: null, failed: false };
+  }
+}
+
+/**
+ * Follows the restaurant's data (it can change while the app is open: the platform panel's live preview, or an owner saving the website):
+ * hands the screen registry the current slug + theme, and re-applies the design tokens when they change.
+ */
+function TenantBridge({ boot, children }: { boot: Boot; children: ReactNode }) {
+  const live = useTenant().data ?? boot.tenant;
+  const slug = live?.slug ?? '', theme = live?.theme ?? 'base';
+  const screenTenant = useMemo<ScreenTenant>(() => ({ slug, theme }), [slug, theme]);
+  const tokens = JSON.stringify(live?.branding ?? {});
+  useEffect(() => { void applyBranding(JSON.parse(tokens)); }, [tokens]);
+  return <TenantProvider value={screenTenant}>{children}</TenantProvider>;
+}
+
+function Root({ tenant, failed }: Boot) {
+  const paused = useSyncExternalStore(pausedStore.subscribe, pausedStore.get, pausedStore.get);
+  if (paused) return <Screen name="Paused" />;
+  if (failed || !tenant) return <Screen name="NotFound" />;
+  return <RouterProvider router={router} />;
+}
+
+boot().then((b) => {
+  installPreview(core);
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <CoreProvider core={core}>
+        <TenantBridge boot={b}>
+          <ToastProvider><Root {...b} /></ToastProvider>
+        </TenantBridge>
+      </CoreProvider>
+    </StrictMode>,
+  );
 });
-
-const routes = [
-  // keep literal paths so links are type-checked
-  createRoute({ getParentRoute: () => root, path: '/', beforeLoad: () => { const s = core.session.get(); throw redirect({ to: s ? homeFor(s.staff.role) : '/login' }); } }),
-  createRoute({ getParentRoute: () => root, path: '/login', component: Login }),
-  createRoute({ getParentRoute: () => root, path: '/t/$qr', component: Guest }),
-  // owner · manager · admin (admin never receives money fields from the API)
-  page('/dashboard', TEAM, Dashboard),
-  page('/orders', TEAM, Orders),
-  kitchenRoute,
-  page('/stations', TEAM, StationQueues),
-  page('/tables', TEAM, Tables),
-  page('/tables/new', TEAM, AddTablePage),
-  page('/tables/added/$id', TEAM, TableAddedPage),
-  page('/tables/$id', TEAM, TableDetail),
-  page('/notifications', TEAM, NotificationsPage),
-  page('/profile', TEAM, ProfilePage),
-  page('/menu', TEAM, Menu),
-  page('/staff', TEAM, Staff),
-  page('/shifts', TEAM, Shifts),
-  page('/billing', MONEY, Billing),
-  page('/analytics', MONEY, Analytics),
-  page('/settings', TEAM, Settings),
-  // waiter
-  page('/w', ['waiter'], WaiterHome),
-  page('/w/tables', ['waiter'], Tables),
-  page('/w/table/$id', ['waiter'], TableDetail),
-  page('/w/take-order', FLOOR, TakeOrder),
-  page('/w/alerts', ['waiter'], Alerts),
-  page('/w/orders', ['waiter'], WaiterOrdersPage),
-  page('/w/bill/$table', ['waiter'], WaiterBillPage),
-  page('/w/profile', ['waiter'], WaiterProfilePage),
-  page('/w/notifications', ['waiter'], NotificationsPage),
-  // chef
-  page('/c', ['chef'], StationQueue),
-  page('/c/done', ['chef'], ChefDone),
-  page('/c/stock', ['chef'], ChefStock),
-  page('/c/station', ['chef'], StationQueuePage),
-  page('/c/ticket/$table', ['chef'], TicketPage),
-  page('/c/profile', ['chef'], ChefProfilePage),
-  page('/c/notifications', ['chef'], NotificationsPage),
-] as const;
-
-const router = createRouter({ routeTree: root.addChildren([...routes]), defaultPreload: 'intent' });
-declare module '@tanstack/react-router' { interface Register { router: typeof router } }
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <CoreProvider core={core}>
-      <ToastProvider><RouterProvider router={router} /></ToastProvider>
-    </CoreProvider>
-  </StrictMode>,
-);

@@ -53,3 +53,14 @@ export type DishRecord = {
 
 /** GET /manage/customers */
 export type Customer = { id: number; name: string; phone: string; visits: number; spend: number };
+
+// ---------- the restaurant's website and pictures ----------
+import type { BrandingTokens, LandingContent, Theme } from '../branding';
+/** POST /api/manage/upload: where the picture was saved (a path on the same address) */
+export type UploadResult = { url: string };
+/** PATCH /api/manage/website: the website content after the change */
+export type WebsiteResult = { landing: LandingContent; logoUrl: string | null };
+/** One screen set (a theme, or one restaurant's own overrides) and the screens it replaces */
+export type UiScreenSet = { name: string; screens: string[] };
+/** GET /api/platform/tenants/:id/look */
+export type LookResult = { theme: Theme; branding: BrandingTokens; landing: LandingContent; url: string; overrides: string[]; themes: UiScreenSet[] };

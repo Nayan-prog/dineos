@@ -4,3 +4,5 @@ dist
 .turbo
 .expo
 *.log
+uploads/
+.tenant-shots/

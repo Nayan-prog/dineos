@@ -10,6 +10,7 @@ export const qk = {
   activity: () => ['activity'] as const,
   notifRead: () => ['notif-read'] as const,
   menu: () => ['menu'] as const,
+  publicMenu: () => ['public-menu'] as const,
   orders: (filters?: Record<string, unknown>) => (filters ? (['orders', filters] as const) : (['orders'] as const)),
   dashboard: (days?: number) => (days === undefined ? (['dashboard'] as const) : (['dashboard', days] as const)),
   kitchenQueue: (stationId?: number) => (stationId === undefined ? (['queue'] as const) : (['queue', stationId] as const)),

@@ -13,7 +13,7 @@ const ALERTS = [['T3 · Food ready', '4 × Garlic Naan', 'Priya is on it', 'text
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-[16px] border border-edge bg-card p-5 stagger">
+    <div className="rounded-brand-16 border border-edge bg-card p-5 stagger">
       <div className="flex items-center gap-1.5 mb-4"><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><span className="ml-2 text-dim text-[12.5px]">{title}</span></div>
       {children}
     </div>
@@ -27,8 +27,8 @@ export function Home() {
         <h1 className="font-brand font-bold text-[56px] leading-[1.08] tracking-[-1.2px] m-0 phone:text-[34px]">Run your restaurant<br /><span className="text-muted">from one screen.</span></h1>
         <p className="text-muted text-[18px] max-w-[560px] mt-6 phone:text-[16px]">DineOS connects the table, the kitchen and the floor. Orders go straight to the right station, waiters get the alerts, and you see the day as it happens.</p>
         <div className="flex gap-3 mt-9 flex-wrap">
-          <A to="/apply" className="h-12 px-7 rounded-[24px] bg-blue2 text-[#fff] font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply for your restaurant</A>
-          <A to="/find" className="h-12 px-7 rounded-[24px] border border-edge text-fg font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Find your restaurant</A>
+          <A to="/apply" className="h-12 px-7 rounded-brand-24 bg-brand text-brand-fg font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply for your restaurant</A>
+          <A to="/find" className="h-12 px-7 rounded-brand-24 border border-edge text-fg font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Find your restaurant</A>
         </div>
       </section>
 
@@ -60,7 +60,7 @@ export function Home() {
       <section className="max-w-[1080px] mx-auto px-8 py-16 text-center phone:px-5">
         <h2 className="font-brand font-bold text-[32px] m-0 phone:text-[26px]">Ready to set up your restaurant?</h2>
         <p className="text-muted mt-3">Tell us about it and we will contact you within 24 hours.</p>
-        <A to="/apply" className="mt-7 h-12 px-8 rounded-[24px] bg-blue2 text-[#fff] font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply for your restaurant</A>
+        <A to="/apply" className="mt-7 h-12 px-8 rounded-brand-24 bg-brand text-brand-fg font-semibold text-[15px] inline-flex items-center active:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]">Apply for your restaurant</A>
       </section>
     </div>
   );

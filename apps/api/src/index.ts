@@ -16,6 +16,8 @@ import { floor } from './routes/floor.js';
 import { kitchen } from './routes/kitchen.js';
 import { team } from './routes/team.js';
 import { manage } from './routes/manage.js';
+import { site } from './routes/site.js';
+import { readUpload } from './lib/uploads.js';
 import { publicApi } from './routes/public.js';
 import { reply } from './lib/util.js';
 import type { Tenant as TenantInfo } from '@dineos/shared';
@@ -33,8 +35,16 @@ const hostless = (p: string) => p === '/api/health' || p === '/api/public' || p.
 app.use('/api/*', (c, next) => (hostless(c.req.path) ? next() : resolveTenant(c, next)));
 
 app.get('/api/health', (c) => c.json({ ok: true }));
+
+// uploaded pictures (logos, hero and gallery images): public files with random names, served on every address
+app.get('/uploads/:rid/:file', async (c) => {
+  const f = await readUpload(c.req.param('rid'), c.req.param('file'));
+  if (!f) return c.json({ error: 'Not found' }, 404);
+  return new Response(new Uint8Array(f.bytes), { headers: { 'content-type': f.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+});
 // who am I talking to: the restaurant behind this address (restaurant hosts only; the product and platform hosts have no restaurant, so they get 404)
-app.get('/api/tenant', (c) => { const t = c.get('tenant'); return reply<TenantInfo>(c, { name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding }); });
+app.get('/api/tenant', (c) => { const t = c.get('tenant'); return reply<TenantInfo>(c, { name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding, theme: t.theme, landing: t.landing, city: t.city, address: t.address }); });
+app.route('/api/site', site);
 app.route('/api/public', publicApi);
 app.route('/api/platform', platform);
 app.route('/api/auth', auth);
