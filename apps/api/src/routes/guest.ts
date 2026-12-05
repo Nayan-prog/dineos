@@ -36,24 +36,25 @@ guest.post('/table/:qr/start', zValidator('json', customerStartInput), async (c)
   await tableByToken(c, c.req.param('qr'));
   const { phone } = c.req.valid('json');
   const code = process.env.DEV_OTP ? '123456' : String(Math.floor(100000 + Math.random() * 900000));
-  await db.insert(s.otps).values({ phone, code, expiresAt: new Date(Date.now() + 5 * 60000) })
-    .onConflictDoUpdate({ target: s.otps.phone, set: { code, expiresAt: new Date(Date.now() + 5 * 60000), attempts: 0 } });
+  await db.insert(s.otps).values({ restaurantId: rid(c), phone, code, expiresAt: new Date(Date.now() + 5 * 60000) })
+    .onConflictDoUpdate({ target: [s.otps.restaurantId, s.otps.phone], set: { code, expiresAt: new Date(Date.now() + 5 * 60000), attempts: 0 } });
   // Plug in an SMS provider (MSG91, Twilio…) here. In development the code is printed.
   console.log(`[otp] ${phone} → ${code}`);
-  const [known] = await db.select({ name: s.customers.name }).from(s.customers).where(eq(s.customers.phone, phone));
+  const [known] = await db.select({ name: s.customers.name }).from(s.customers).where(and(eq(s.customers.restaurantId, rid(c)), eq(s.customers.phone, phone)));
   return c.json({ sent: true, knownName: known?.name || null, devCode: process.env.DEV_OTP ? code : undefined });
 });
 
 guest.post('/table/:qr/verify', zValidator('json', customerVerifyInput), async (c) => {
   const t = await tableByToken(c, c.req.param('qr'));
   const { phone, code, name } = c.req.valid('json');
-  const [o] = await db.select().from(s.otps).where(eq(s.otps.phone, phone));
+  const otpKey = and(eq(s.otps.restaurantId, rid(c)), eq(s.otps.phone, phone));
+  const [o] = await db.select().from(s.otps).where(otpKey);
   if (!o || o.expiresAt < new Date()) fail(400, 'The code has expired. Send a new one.');
   if (o!.attempts >= 5) fail(400, 'Too many tries. Send a new code.');
-  if (o!.code !== code) { await db.update(s.otps).set({ attempts: o!.attempts + 1 }).where(eq(s.otps.phone, phone)); fail(400, 'That code is not right'); }
-  await db.delete(s.otps).where(eq(s.otps.phone, phone));
-  const [cust] = await db.insert(s.customers).values({ phone, name: name ?? '' })
-    .onConflictDoUpdate({ target: s.customers.phone, set: name ? { name } : { phone } }).returning();
+  if (o!.code !== code) { await db.update(s.otps).set({ attempts: o!.attempts + 1 }).where(otpKey); fail(400, 'That code is not right'); }
+  await db.delete(s.otps).where(otpKey);
+  const [cust] = await db.insert(s.customers).values({ restaurantId: rid(c), phone, name: name ?? '' })
+    .onConflictDoUpdate({ target: [s.customers.restaurantId, s.customers.phone], set: name ? { name } : { phone } }).returning();
   // join the table's open session, or open one
   let ses = await openSessionFor(t.id);
   const isNew = !ses;
@@ -72,7 +73,7 @@ const g = new Hono();
 g.use('*', requireGuest);
 
 g.post('/name', zValidator('json', z.object({ name: z.string().min(1).max(60) })), async (c) => {
-  await db.update(s.customers).set({ name: c.req.valid('json').name }).where(eq(s.customers.id, c.get('guest').sub));
+  await db.update(s.customers).set({ name: c.req.valid('json').name }).where(and(eq(s.customers.id, c.get('guest').sub), eq(s.customers.restaurantId, rid(c))));
   return c.json({ ok: true });
 });
 

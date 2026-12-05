@@ -33,6 +33,11 @@ async function lookup(host: string): Promise<Tenant | null> {
   } else {
     [row] = await db.select({ r: s.restaurants }).from(s.tenantDomains).innerJoin(s.restaurants, eq(s.restaurants.id, s.tenantDomains.restaurantId)).where(eq(s.tenantDomains.domain, host)).then((x) => x.map((y) => y.r));
   }
+  // local development only: an address we do not know (a LAN IP from a phone) opens DEV_DEFAULT_SLUG. Never in production.
+  const dev = process.env.DEV_DEFAULT_SLUG;
+  if (!row && dev && process.env.NODE_ENV !== 'production' && !host.endsWith(sfx) && isSlug(dev)) {
+    [row] = await db.select().from(s.restaurants).where(eq(s.restaurants.slug, dev));
+  }
   return row ? { id: row.id, slug: row.slug, name: row.name, status: row.status, features: row.features, branding: row.branding } : null;
 }
 

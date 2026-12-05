@@ -1,12 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import { api, session } from '../../api';
 import { homeFor, Icon, useIsMobile } from '../../ui';
-import { MEmail, MPin, MSignup, MWelcome, type Role, type SignupData } from './MobileAuth';
+import { MEmail, MPin, MWelcome, type Role } from './MobileAuth';
 
 // data calls shared by the desktop forms and the phone screens
 const signIn = (kind: 'pin' | 'email', a: string, b: string) => api(kind === 'pin' ? '/auth/pin' : '/auth/login', { body: kind === 'pin' ? { phone: a, pin: b } : { email: a, password: b }, token: null });
-const createAccount = (body: SignupData & { role: string }) => api('/auth/signup', { body, token: null });
 
 function Split({ children }: { children: ReactNode }) {
   return (
@@ -70,36 +69,6 @@ export function Login() {
         <button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
       <div className="text-dim text-[12.5px]">Demo: {mode === 'pin' ? 'waiter 9811111111 · chef 9822222221 · PIN 1111 / 2222' : `${role.toLowerCase()}@spicegarden.in · dineos123`}</div>
-    </Split>
-  );
-}
-
-export function Signup() {
-  const nav = useNavigate();
-  const mobile = useIsMobile();
-  const [f, setF] = useState({ name: '', email: '', password: '', restaurantName: '', city: '', role: 'owner' });
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const submit = async (e: FormEvent) => {
-    e.preventDefault(); setErr(''); setBusy(true);
-    try { const r = await createAccount(f); session.set(r); nav({ to: '/tables' }); }
-    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
-  };
-  if (mobile) return <MSignup onExit={() => nav({ to: '/login' })} onLogin={() => nav({ to: '/login' })} create={async (d) => { try { const r = await createAccount({ ...d, role: 'owner' }); session.set(r); nav({ to: '/dashboard' }); } catch (x) { return (x as Error).message; } }} />;
-  return (
-    <Split>
-      <div><h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px]">Create your account</h1><div className="text-muted mt-1">Set up your restaurant in a minute</div></div>
-      <form onSubmit={submit} className="flex flex-col gap-3.5">
-        <div className="flex gap-2 flex-wrap [&_button]:h-8.5 [&_button]:py-0 [&_button]:px-3.5 [&_button]:rounded-[17px] [&_button]:border [&_button]:border-edge [&_button]:bg-transparent [&_button]:text-muted [&_button]:font-medium [&_button.on]:bg-fg [&_button.on]:text-bg [&_button.on]:border-fg [&_button.on]:font-semibold [&_button]:whitespace-nowrap [&_button]:flex-none [&_button]:[transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_button:active]:[transform:scale(.98)]">{['owner', 'manager'].map((r) => <button type="button" key={r} className={(f.role === r) ? "on" : ""} onClick={() => setF({ ...f, role: r })}>{r === 'owner' ? 'I am the owner' : 'I am the manager'}</button>)}</div>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">Your name<input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" value={f.name} onChange={set('name')} required /></label>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">Work email<input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" type="email" value={f.email} onChange={set('email')} required /></label>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">Password<input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" type="password" minLength={8} value={f.password} onChange={set('password')} placeholder="At least 8 characters" required /></label>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">Restaurant name<input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" value={f.restaurantName} onChange={set('restaurantName')} required /></label>
-        <label className="flex flex-col gap-1.5 text-[13px] text-muted">City<input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" value={f.city} onChange={set('city')} /></label>
-        {err && <div className="text-red text-[13.5px]">{err}</div>}
-        <button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
-      </form>
-      <div className="text-muted text-[12.5px]">Already have an account? <Link to="/login" className="text-blue font-semibold">Sign in</Link></div>
     </Split>
   );
 }

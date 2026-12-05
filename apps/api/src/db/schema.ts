@@ -123,18 +123,20 @@ export const dishes = pgTable('dishes', {
 
 export const customers = pgTable('customers', {
   id: serial('id').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
   phone: text('phone').notNull(),
   name: text('name').notNull().default(''),
   visits: integer('visits').notNull().default(0),
   createdAt: created(),
-}, (t) => [uniqueIndex('customers_phone').on(t.phone)]);
+}, (t) => [uniqueIndex('customers_rest_phone').on(t.restaurantId, t.phone)]);
 
 export const otps = pgTable('otps', {
-  phone: text('phone').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  phone: text('phone').notNull(),
   code: text('code').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   attempts: integer('attempts').notNull().default(0),
-});
+}, (t) => [primaryKey({ columns: [t.restaurantId, t.phone] })]);
 
 export const sessions = pgTable('table_sessions', {
   id: serial('id').primaryKey(),

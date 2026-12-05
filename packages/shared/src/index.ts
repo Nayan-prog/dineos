@@ -65,14 +65,6 @@ export const openSessionInput = z.object({
 
 export const loginInput = z.object({ email: z.string().email(), password: z.string().min(6) });
 export const pinLoginInput = z.object({ phone: z.string().min(6).max(15), pin: z.string().regex(/^\d{4,6}$/) });
-export const signupInput = z.object({
-  name: z.string().min(2).max(80),
-  email: z.string().email(),
-  password: z.string().min(8).max(100),
-  restaurantName: z.string().min(2).max(80),
-  city: z.string().max(80).default(''),
-  role: z.enum(['owner', 'manager']).default('owner'),
-});
 
 export const createTableInput = z.object({
   areaId: z.number().int().positive(),

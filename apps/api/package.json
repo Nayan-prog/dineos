@@ -11,7 +11,8 @@
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "db:tenants": "tsx --env-file-if-exists=../../.env src/db/migrate-tenants.ts",
     "db:reset": "tsx --env-file-if-exists=../../.env src/db/reset.ts && drizzle-kit push --force && tsx --env-file-if-exists=../../.env src/db/seed.ts",
-    "test:flow": "tsx --env-file-if-exists=../../.env src/smoke.ts"
+    "test:flow": "tsx --env-file-if-exists=../../.env src/smoke.ts",
+    "test:migrate": "tsx --env-file-if-exists=../../.env src/migrate-test.ts"
   },
   "dependencies": {
     "@dineos/shared": "workspace:*",

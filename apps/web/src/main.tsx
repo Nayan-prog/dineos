@@ -5,7 +5,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, redirect, RouterPro
 import './index.css';
 import { queryClient, session } from './api';
 import { homeFor, Shell, ToastProvider } from './ui';
-import { Login, Signup } from './pages/auth/Auth';
+import { Login } from './pages/auth/Auth';
 import Dashboard from './pages/manager/Dashboard';
 import { Kitchen, Orders, StationQueues } from './pages/manager/Service';
 import { AddTablePage, TableAddedPage, TableDetail, Tables } from './pages/manager/Tables';
@@ -34,7 +34,6 @@ const routes = [
   // keep literal paths so links are type-checked
   createRoute({ getParentRoute: () => root, path: '/', beforeLoad: () => { const s = session.get(); throw redirect({ to: s ? homeFor(s.staff.role) : '/login' }); } }),
   createRoute({ getParentRoute: () => root, path: '/login', component: Login }),
-  createRoute({ getParentRoute: () => root, path: '/signup', component: Signup }),
   createRoute({ getParentRoute: () => root, path: '/t/$qr', component: Guest }),
   // owner · manager · admin (admin never receives money fields from the API)
   page('/dashboard', TEAM, Dashboard),

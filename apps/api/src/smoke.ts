@@ -142,7 +142,8 @@ ok(pay.status === 409 || pay.total > 0, 'pay refuses while dishes cook, or close
 // ---------------- many restaurants, one database: demo and xyz must not see each other ----------------
 console.log('\n— restaurant isolation —');
 const xOwner = (await onXyz('POST', '/auth/login', { email: 'owner@xyzkitchen.in', password: 'xyzpass123' })).token;
-const xWaiter = (await onXyz('POST', '/auth/pin', { phone: '9811111111', pin: '4444' })).token;
+const xWaiterLogin = await onXyz('POST', '/auth/pin', { phone: '9811111111', pin: '4444' });
+const xWaiter = xWaiterLogin.token;
 ok(xOwner && xWaiter, 'xyz staff sign in on the xyz address');
 const dTables = await call('GET', '/floor/tables', undefined, owner);
 const xTablesList = await onXyz('GET', '/floor/tables', undefined, xOwner);
@@ -175,6 +176,29 @@ ok((await onXyz('GET', `/guest/table/${xQr}`)).status === 200 && (await call('GE
 ok((await onXyz('POST', `/guest/table/${dQr}/start`, { phone: '9998887775' })).status === 404, 'a QR cannot start a guest sign-in on another restaurant');
 const xQrUrl = (await onXyz('GET', `/floor/tables/${xTablesList.tables[0].id}`, undefined, xOwner)).table.qrUrl;
 ok(xQrUrl.includes(XYZ) && xQrUrl.endsWith(xQr), 'QR links are built from the restaurant address');
+
+// customers and one-time codes belong to one restaurant
+const asDemoGuest = (path: string, body: unknown) => call('POST', `/guest/table/${dQr}/${path}`, body);
+const asXyzGuest = (path: string, body: unknown) => onXyz('POST', `/guest/table/${xQr}/${path}`, body);
+const known = (await asDemoGuest('start', { phone: '9876543210' })).knownName;
+ok(known === 'Rohan' && (await asXyzGuest('start', { phone: '9876543210' })).knownName === null, 'a returning guest is greeted by name at demo, but xyz does not know them');
+const P = '9990001111';
+ok((await asDemoGuest('start', { phone: P })).sent && (await asXyzGuest('start', { phone: P })).sent, 'the same phone gets a code at each restaurant');
+const [{ otpRows }] = await sql`select count(*)::int as "otpRows" from otps where phone = ${P}`;
+ok(otpRows === 2, 'the same phone has two independent codes (one per restaurant)');
+const gd = await asDemoGuest('verify', { phone: P, code: '123456', name: 'Demo Dina' });
+const [{ stillX }] = await sql`select count(*)::int as "stillX" from otps where phone = ${P}`;
+ok(gd.token && stillX === 1, "verifying at demo uses up only demo's code");
+const gx = await asXyzGuest('verify', { phone: P, code: '123456' });
+ok(gx.token && gx.needsName === true && gx.customer.name === '', "the same phone at xyz is a separate customer: the demo name is not shown");
+const cr = await sql`select restaurant_id, name from customers where phone = ${P} order by restaurant_id`;
+ok(cr.length === 2 && cr[0].restaurant_id !== cr[1].restaurant_id, 'one customer row per restaurant for the same phone');
+ok((await asDemoGuest('start', { phone: P })).knownName === 'Demo Dina' && (await asXyzGuest('start', { phone: P })).knownName === null, 'known name comes only from the same restaurant');
+const P2 = '9990002222';
+await asDemoGuest('start', { phone: P2 });
+const wrongPlace = await asXyzGuest('verify', { phone: P2, code: '123456' });
+ok(wrongPlace.status === 400 && !wrongPlace.token, 'a code sent by demo does not verify at xyz');
+await sql`delete from otps where phone in (${P}, ${P2})`;
 
 // ids from another restaurant are refused (a manager cannot reach into the other restaurant by guessing ids)
 const xyzDish = (await onXyz('GET', '/floor/menu', undefined, xOwner)).flatMap((c: any) => c.dishes)[0];
@@ -228,7 +252,11 @@ try {
   ok((await onXyz('GET', '/team/tasks', undefined, xWaiter)).code === 'FEATURE_OFF', 'alerts off -> task endpoints are closed');
   await setFeature('alerts', true);
   await setFeature('shifts', false);
-  ok((await onXyz('PATCH', '/team/staff/1', { onBreak: true }, xOwner)).code === 'FEATURE_OFF', 'shifts off -> shift changes are closed');
+  ok((await onXyz('PATCH', `/team/staff/${xWaiterLogin.staff.id}`, { maxParallel: 3 }, xOwner)).code === 'FEATURE_OFF', 'shifts off -> shift editing is closed');
+  ok((await onXyz('PATCH', `/team/staff/${xWaiterLogin.staff.id}`, { onBreak: true }, xWaiter)).onBreak === true, 'shifts off -> a waiter can still go on break');
+  ok((await onXyz('PATCH', `/team/staff/${xWaiterLogin.staff.id}`, { onBreak: false }, xWaiter)).onBreak === false, 'shifts off -> and come back from break');
+  ok((await onXyz('PATCH', `/team/staff/${xWaiterLogin.staff.id}`, { onBreak: true, maxParallel: 3 }, xWaiter)).code === 'FEATURE_OFF', 'shifts off -> break together with other changes is still closed');
+  await onXyz('PATCH', `/team/staff/${xWaiterLogin.staff.id}`, { onBreak: false }, xWaiter);
   await setFeature('shifts', true);
 
   // status: suspended -> 403 PAUSED on any request, then reactivate

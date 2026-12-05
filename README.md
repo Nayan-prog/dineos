@@ -58,7 +58,9 @@ One database serves many restaurants; each opens on its own address: `<slug>-din
 Locally use `TENANT_SUFFIX=-dineos.localhost` and open http://demo-dineos.localhost:5173 or http://xyz-dineos.localhost:5173 (plain http://localhost:5173 also opens demo after `pnpm db:seed`).
 
 - New database: `pnpm db:push` then `pnpm db:seed` (restaurants "demo" and "xyz").
-- **Existing database** (before this change): run `pnpm db:tenants` first, then `pnpm db:push`. It is safe to run twice.
+- **Existing database** (before this change): run `pnpm db:tenants` first, then `pnpm db:push`. It is safe to run twice. It also gives every guest (customer) and one-time code a restaurant: a guest who visited several restaurants is split into one row per restaurant.
+- Phone testing over a LAN IP: set `DEV_DEFAULT_SLUG=demo` in `.env` (works only when `NODE_ENV` is not `production`).
+- Tests: `pnpm --filter @dineos/api test:flow` (API running, fresh seed) and `pnpm --filter @dineos/api test:migrate` (copies the database, stop the API first).
 - nginx needs `proxy_set_header Host $host;` on `/api/` and `/ws` (see `deploy/nginx.conf`).
 
 ## 5. Check it works

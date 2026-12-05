@@ -112,14 +112,16 @@ team.post('/staff', mgr, zValidator('json', staffInput), async (c) => {
   return c.json(x, 201);
 });
 
-/** Shift changes: station, area, max dishes at once, break, active */
-team.patch('/staff/:id', requireFeature('shifts'), zValidator('json', z.object({
+/** Shift changes: station, area, max dishes at once, break, active.
+ *  Going on or off break is always allowed; changing anything else needs the "shifts" feature. */
+team.patch('/staff/:id', zValidator('json', z.object({
   stationId: z.number().int().nullable().optional(), areaId: z.number().int().nullable().optional(), maxParallel: z.number().int().min(1).max(10).optional(),
   onBreak: z.boolean().optional(), active: z.boolean().optional(),
 })), async (c) => {
   const me = c.get('staff');
   const id = Number(c.req.param('id'));
   const v = c.req.valid('json');
+  if (Object.keys(v).some((k) => k !== 'onBreak') && !c.get('tenant').features.shifts) return c.json({ error: 'Not enabled for this restaurant', code: 'FEATURE_OFF' }, 403);
   const self = id === me.sub;
   const manager = ['owner', 'manager', 'admin'].includes(me.role);
   if (!manager && !(self && Object.keys(v).every((k) => k === 'onBreak'))) fail(403, 'Only the manager can change shifts');

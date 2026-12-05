@@ -102,7 +102,7 @@ const dish = Object.fromEntries(dishRows.map((d) => [d.name, d]));
 type Line = [string, number, number, 'waiting' | 'cooking' | 'ready' | 'served', number, string?, string?];
 async function live(code: string, guests: number, waiter: string, ageMin: number, lines: Line[], cust?: [string, string]) {
   let customerId: number | null = null;
-  if (cust) customerId = (await db.insert(s.customers).values({ phone: cust[0], name: cust[1], visits: 2 }).returning())[0].id;
+  if (cust) customerId = (await db.insert(s.customers).values({ restaurantId: rid, phone: cust[0], name: cust[1], visits: 2 }).returning())[0].id;
   const [ses] = await db.insert(s.sessions).values({ restaurantId: rid, tableId: tbl[code].id, guestCount: guests, waiterId: staffIds[waiter], customerId, openedAt: minsAgo(ageMin) }).returning();
   const [ord] = await db.insert(s.orders).values({ restaurantId: rid, sessionId: ses.id, placedBy: cust ? 'customer' : 'staff', staffId: cust ? null : staffIds[waiter], createdAt: minsAgo(ageMin - 2) }).returning();
   for (const [name, qty, guestNo, status, mins, chef, note] of lines) {
