@@ -1,35 +1,30 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ITEM_LABEL, rupees, SPICE, TASK_LABEL, type ItemStatus, type TaskKind } from '@dineos/shared';
-import { api, session } from '../../api';
-import { since, useNotifications } from '../../notify';
-import { Icon, Loading, Modal, StatusDot, useMe, useToast, useWaiter } from '../../ui';
+import { ITEM_LABEL, SPICE, TASK_LABEL, type ItemStatus, type TaskKind } from '@dineos/shared';
+import {
+  alertOriginPhone, allDishes, buildOrderItems, DEFAULT_MODS, forChips, guestCountFor, guestsWithNothing, homeOrigin, homeTabs, isLateAlert, lineKey, lineNote, mins, modsSummary, money, orderRows,
+  pickedCount, pickedElsewhere, pickedForGuest, pickedGuestNos, pickedLines, pickedTotal, shiftProgress, splitShare, SPLITS, statNumbers, tableMealState, tableProgress, tablesOverview,
+  taskGroups, useBill, useLogout, useMenu, useMyStats, useNotifications, useOrders, usePayBill, useSendOrder, useTableDetail, useTables, useUpdateItem, useWaiterTables, lineDishId, lineGuestNo,
+  type Mods, type Tone,
+} from '@dineos/core';
+import { Icon, Loading, Modal, StatusDot, useMe, useToast } from '../../ui';
 import { Chips, MHead, MSec, MTSTATE } from '../manager/mobile';
 
 /** Phone layouts for the waiter pages. They mirror apps/mobile/app/waiter/* and the MW-Waiter-*.dc.html designs.
  *  Data and mutations come from the same queries the desktop pages use. */
 
-const mins = (d: string | null) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)) : 0);
 const Empty = ({ children, center }: { children: ReactNode; center?: boolean }) => <div className="text-dim" style={{ padding: center ? '24px 0' : '4px 0', textAlign: center ? 'center' : undefined }}>{children}</div>;
 
 // ---------- Home (MW-Waiter-Home) ----------
 type Tab = 'serve' | 'calls' | 'bills' | 'done';
 const TABS: [Tab, string, string][] = [['serve', 'To serve', '#5eb88a'], ['calls', 'Calls', 'var(--color-blue)'], ['bills', 'Bills', 'var(--color-taupe)'], ['done', 'Done', 'var(--color-blue2)']];
-const TAB_OF: Record<TaskKind, Tab> = { food_ready: 'serve', call: 'calls', bill: 'bills' };
 const KIND: Record<TaskKind, [string, string]> = { food_ready: ['Food ready', '#7fcfa3'], call: ['Guest called', '#9cc3fa'], bill: ['Bill asked', '#d6c3ae'] };
 const NOTE: Record<Tab, string> = { serve: 'Pick up from the kitchen pass', calls: 'Guests asking for you', bills: 'Tables ready to pay', done: 'Finished recently' };
-const LATE_MIN = 5;
 
 export function WaiterHomeM({ tasks, act }: { tasks: any; act: (id: number, what: 'take' | 'done') => void }) {
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>('serve');
-  const all: any[] = tasks?.tasks ?? [];
-  const mine = all.filter((t) => t.status === 'open' || (t.status === 'taken' && t.mine));
-  const done = all.filter((t) => t.status === 'done');
-  const count = (k: Tab) => (k === 'done' ? done.length : mine.filter((t) => TAB_OF[t.kind as TaskKind] === k).length);
-  const list = tab === 'done' ? [] : mine.filter((t) => TAB_OF[t.kind as TaskKind] === tab);
-  const open = all.filter((t) => t.status === 'open').length;
+  const { done, count, list, openCount: open } = homeTabs(tasks, tab);
   const button = (t: any): [string, string, () => void] => {
     if (t.status === 'open') return ['On it', t.kind === 'food_ready' ? 'blue' : 'light', () => act(t.id, 'take')];
     if (t.kind === 'bill') return ['Open bill', 'light', () => nav({ to: '/w/bill/$table', params: { table: String(t.tableId) } })];
@@ -64,8 +59,8 @@ export function WaiterHomeM({ tasks, act }: { tasks: any; act: (id: number, what
       ) : list.length === 0 ? <Empty center>All caught up.</Empty> : (
         <div className="flex flex-col gap-2.5">
           {list.map((t) => {
-            const m = mins(t.createdAt); const late = m >= LATE_MIN; const [kind, kindFg] = KIND[t.kind as TaskKind]; const [label, style, press] = button(t);
-            const origin = t.level === 0 ? '' : t.ownTable ? 'Your table' : `Passed on from ${t.assignedName?.split(' ')[0] ?? 'nobody'}`;
+            const m = mins(t.createdAt); const late = isLateAlert(t.createdAt); const [kind, kindFg] = KIND[t.kind as TaskKind]; const [label, style, press] = button(t);
+            const origin = homeOrigin(t);
             return (
               <div key={t.id} className={(late) ? "bg-card rounded-[16px] p-3.5 border [animation:rise_var(--t-base)_var(--ease)_backwards] border-[rgba(245,180,84,.45)]" : "bg-card rounded-[16px] p-3.5 border border-transparent [animation:rise_var(--t-base)_var(--ease)_backwards]"}>
                 <div className="flex items-center gap-2.5">
@@ -87,9 +82,7 @@ export function WaiterHomeM({ tasks, act }: { tasks: any; act: (id: number, what
 const HINT: Record<string, string> = { seated: 'Choosing dishes', eating: 'Food on the way', ready: 'Food ready', served: 'Eating', billing: 'Waiting to pay' };
 export function WaiterTablesM({ list }: { list: any[] }) {
   const nav = useNavigate();
-  const busy = list.filter((t) => t.state !== 'free').length;
-  const guests = list.reduce((a, t) => a + t.guests, 0);
-  const seats = list.reduce((a, t) => a + t.seats, 0);
+  const { busy, guests, seats } = tablesOverview(list);
   return (
     <>
       <div className="flex items-center gap-6 pb-3 border-b border-b-line">
@@ -108,7 +101,7 @@ export function WaiterTablesM({ list }: { list: any[] }) {
                   <span className="flex items-center gap-1.25"><span className="rounded-[4px] inline-block flex-none [transition:background-color_var(--t-base)_var(--ease)] w-1.75 h-1.75" style={{ background: free ? 'transparent' : dot }} /><b className="text-[12px]" style={{ color: free ? 'var(--color-dim)' : fg }}>{label}</b></span>
                 </span>
                 <span className="text-muted text-[12.5px]">{free ? `${t.seats} seats · tap to seat guests` : `${t.guests} of ${t.seats} seats · ${HINT[t.state] ?? ''}`}</span>
-                {!free && <span className="flex items-center gap-2.5 justify-between mt-auto"><b className="text-[13px]">{'amount' in t ? rupees(t.amount) : ''}</b><span className="text-dim text-[13px]">{mins(t.openedAt)}m</span></span>}
+                {!free && <span className="flex items-center gap-2.5 justify-between mt-auto"><b className="text-[13px]">{'amount' in t ? money(t.amount) : ''}</b><span className="text-dim text-[13px]">{mins(t.openedAt)}m</span></span>}
               </button>
             );
           })}
@@ -119,23 +112,12 @@ export function WaiterTablesM({ list }: { list: any[] }) {
 }
 
 // ---------- Orders (MW-Waiter-Orders) ----------
-const ORDER_LATE = 20;
 export function WaiterOrdersPage() {
   const nav = useNavigate();
-  const { list: tables } = useWaiter();
-  const q = useQuery({ queryKey: ['orders'], queryFn: () => api('/floor/orders') });
+  const { list: tables } = useWaiterTables();
+  const q = useOrders();
   const items: any[] = q.data ?? [];
-  const rows = tables.filter((t) => t.sessionId).map((t) => {
-    const mine = items.filter((i) => i.tableId === t.id && i.status !== 'cancelled');
-    const served = mine.filter((i) => i.status === 'served').length;
-    const ready = mine.find((i) => i.status === 'ready');
-    const cooking = mine.filter((i) => i.status === 'cooking' || i.status === 'waiting');
-    const oldest = [...cooking].sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt))[0];
-    const late = oldest && mins(oldest.createdAt) >= ORDER_LATE;
-    const [state, fg]: [string, string] = t.state === 'billing' ? ['Bill asked', '#d6c3ae'] : ready ? ['Food ready', '#7fcfa3'] : late ? ['Late', '#f5c27a'] : oldest ? ['Cooking', '#f5c27a'] : mine.length ? ['All served', '#9cc3fa'] : ['Seated', '#9cc3fa'];
-    const latest = t.state === 'billing' ? `${'amount' in t ? rupees(t.amount) + ' · ' : ''}open the bill` : ready ? `${ready.name} ready · ${mins(ready.createdAt)} min ago` : oldest ? `${oldest.name} ${oldest.status === 'cooking' ? 'cooking' : 'placed'} · ${mins(oldest.createdAt)} min` : mine.length ? 'Everything is served' : 'Nothing ordered yet';
-    return { t, state, fg, latest, served, total: mine.length, orderId: mine[0]?.orderId };
-  });
+  const rows = orderRows(tables, items, money);
   return (
     <>
       {!q.data ? <Loading /> : rows.length === 0 ? <Empty center>No open orders right now.</Empty> : rows.map((r) => (
@@ -155,25 +137,13 @@ const L: Record<string, [string, string]> = {
   waiting: ['Waiting · kitchen has not started', 'var(--color-muted)'], cancelled: ['Cancelled', 'var(--color-dim)'],
 };
 export function WaiterTableM({ data }: { data: any }) {
-  const qc = useQueryClient(); const toast = useToast();
-  const id = String(data.table.id);
-  const serve = useMutation({
-    mutationFn: (itemId: number) => api(`/floor/items/${itemId}/served`, { body: {} }),
-    onMutate: async (itemId) => {
-      await qc.cancelQueries({ queryKey: ['table', id] });
-      const prev = qc.getQueryData(['table', id]) as any;
-      if (prev) qc.setQueryData(['table', id], { ...prev, items: prev.items.map((i: any) => (i.id === itemId ? { ...i, status: 'served' } : i)) });
-      return { prev };
-    },
-    onError: (e, _v, ctx) => { if (ctx?.prev) qc.setQueryData(['table', id], ctx.prev); toast((e as Error).message); },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['table', id] }),
-  });
-  const cancel = useMutation({ mutationFn: (itemId: number) => api(`/floor/items/${itemId}/cancel`, { body: {} }), onSuccess: () => qc.invalidateQueries(), onError: (e) => toast((e as Error).message) });
+  const toast = useToast();
+  const upd = useUpdateItem();
+  const serve = { mutate: (itemId: number) => upd.serve.mutate(itemId, { onError: (e) => toast((e as Error).message) }) };
+  const cancel = { mutate: (itemId: number) => upd.cancel.mutate({ id: itemId }, { onError: (e) => toast((e as Error).message) }) };
   const { table, session: sess, items, totals } = data;
-  const live = items.filter((i: any) => i.status !== 'cancelled');
-  const served = live.filter((i: any) => i.status === 'served').length;
-  const pct = live.length ? Math.round((served / live.length) * 100) : 0;
-  const state = !sess ? 'free' : sess.status === 'billing' ? 'billing' : !live.length ? 'seated' : live.some((i: any) => i.status === 'ready') ? 'ready' : live.some((i: any) => i.status === 'waiting' || i.status === 'cooking') ? 'eating' : 'served';
+  const { served, live, pct } = tableProgress(items);
+  const state = tableMealState(sess, items);
   const [label, textColor] = MTSTATE[state];
   const seated = sess ? mins(sess.openedAt) : 0;
   const detail = (i: any) => (i.status === 'cooking' ? `Cooking${i.chef ? ' · ' + i.chef.split(' ')[0] : ''}` : L[i.status][0]);
@@ -189,7 +159,7 @@ export function WaiterTableM({ data }: { data: any }) {
       {!sess && <Empty>Free table. Take an order to seat guests.</Empty>}
       <div>
         {items.map((it: any) => {
-          const note = [it.spice, ...(it.options ?? []), it.note].filter(Boolean).join(' · ');
+          const note = lineNote(it);
           return (
             <div key={it.id} className="flex items-center border-b border-b-line stagger last:border-b-0 gap-3 min-h-14.5 py-2.25 px-0" style={{ opacity: it.status === 'cancelled' ? 0.7 : 1 }}>
               <span className="text-muted font-semibold min-w-12 text-center text-[11px]">{it.guestNo ? 'G' + it.guestNo : 'Shared'}</span>
@@ -205,7 +175,7 @@ export function WaiterTableM({ data }: { data: any }) {
         })}
         {sess && items.length === 0 && <Empty>Nothing ordered yet</Empty>}
       </div>
-      {sess && totals && 'total' in totals && <div className="flex items-center gap-2.5 justify-between"><span className="text-muted text-[13.5px]">Running total incl. GST</span><b>{rupees(totals.total)}</b></div>}
+      {sess && totals && 'total' in totals && <div className="flex items-center gap-2.5 justify-between"><span className="text-muted text-[13.5px]">Running total incl. GST</span><b>{money(totals.total)}</b></div>}
       <div className="sticky bottom-[calc(82px_+_env(safe-area-inset-bottom))] mt-auto flex gap-2.5 pt-3 px-0 pb-1.5 bg-bg z-5 print:hidden! in-[.m-app.nonav]:bottom-[env(safe-area-inset-bottom)]">
         <Link to="/w/take-order" search={{ table: table.id } as any} className="flex-1 h-12.5 border-0 rounded-[25px] flex items-center justify-center font-semibold text-[14px] text-fg bg-chip active:[transform:scale(.98)] in-[.m-app]:min-h-11">{sess ? 'Add items' : 'Take order'}</Link>
         {sess && <Link to="/w/bill/$table" params={{ table: String(table.id) }} className="flex-1 h-12.5 border-0 rounded-[25px] flex items-center justify-center font-semibold text-[14px] active:[transform:scale(.98)] in-[.m-app]:min-h-11 bg-fg text-bg">Bill</Link>}
@@ -215,15 +185,13 @@ export function WaiterTableM({ data }: { data: any }) {
 }
 
 // ---------- Alerts (MW-Waiter-Alerts) ----------
+const TONE: Record<Tone, string> = { dim: '#8b8b93', amber: 'var(--color-amber)', red: 'var(--color-red)' };
 const KIND_DOT: Record<TaskKind, string> = { food_ready: '#5eb88a', call: 'var(--color-blue)', bill: 'var(--color-taupe)' };
 export function WaiterAlertsM({ tasks, act, sub }: { tasks: any; act: (id: number, what: 'take' | 'done') => void; sub?: string }) {
   const nav = useNavigate();
-  const all: any[] = tasks?.tasks ?? [];
-  const open = all.filter((t) => t.status === 'open');
-  const mine = all.filter((t) => t.status === 'taken' && t.mine);
-  const others = all.filter((t) => t.status === 'taken' && !t.mine);
+  const { open, mine, others } = taskGroups(tasks);
   const rules = tasks?.rules;
-  const origin = (t: any): [string, string] => t.level === 0 ? ['Your table', '#8b8b93'] : t.ownTable ? ['Your table · now with the whole area', 'var(--color-amber)'] : [`Passed on from ${t.assignedName?.split(' ')[0] ?? 'nobody'}${t.level === 2 ? ' · manager alerted' : ' · no reply in time'}`, 'var(--color-amber)'];
+  const origin = (t: any): [string, string] => { const [text, tone] = alertOriginPhone(t); return [text, TONE[tone]]; };
   return (
     <>
       <MHead title="Alerts" sub={sub} />
@@ -260,56 +228,54 @@ export function WaiterAlertsM({ tasks, act, sub }: { tasks: any; act: (id: numbe
 
 // ---------- Bill (MW-Bill) ----------
 const METHODS: ['cash' | 'upi' | 'card', string][] = [['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card']];
-const SPLITS = [1, 2, 3, 6];
 export function WaiterBillPage() {
   const { table: tableId } = useParams({ strict: false }) as { table: string };
-  const nav = useNavigate(); const qc = useQueryClient(); const toast = useToast();
-  const t = useQuery({ queryKey: ['table', tableId], queryFn: () => api(`/floor/tables/${tableId}`) });
+  const nav = useNavigate(); const toast = useToast();
+  const t = useTableDetail(tableId);
   const sessionId: number | undefined = t.data?.session?.id;
-  const bill = useQuery({ queryKey: ['bill', sessionId], queryFn: () => api(`/floor/sessions/${sessionId}/bill`), enabled: !!sessionId });
+  const bill = useBill(sessionId, { enabled: !!sessionId });
   const [method, setMethod] = useState<'cash' | 'upi' | 'card'>('upi');
   const [split, setSplit] = useState(1);
-  const pay = useMutation({
-    mutationFn: () => api(`/floor/sessions/${sessionId}/pay`, { body: { method } }),
-    onSuccess: () => { qc.invalidateQueries(); toast(`${t.data.table.code} paid · table is free`); nav({ to: '/w/tables', replace: true }); },
+  const pay = usePayBill();
+  const payNow = () => pay.mutate({ sessionId: sessionId!, method }, {
+    onSuccess: () => { toast(`${t.data.table.code} paid · table is free`); nav({ to: '/w/tables', replace: true }); },
     onError: (e) => toast((e as Error).message),
   });
   if (!t.data || (sessionId && !bill.data)) return <><MHead title="Bill" /><Loading /></>;
   if (!sessionId) return <><MHead title={`Bill · Table ${t.data.table.code}`} /><Empty>This table has no open order.</Empty></>;
   const b = bill.data;
-  const each = Math.ceil(b.total / split);
+  const each = splitShare(b.total, split);
   const row = (l: string, v: string, big?: boolean) => <div className="flex items-center gap-2.5 justify-between" style={{ marginTop: big ? 4 : 0, fontSize: big ? 20 : 13.5, fontWeight: big ? 700 : 400, color: big ? 'var(--color-fg)' : 'var(--color-muted)' }}><span>{l}</span><span>{v}</span></div>;
   return (
     <>
       <MHead title={`Bill · Table ${t.data.table.code}`} sub={`${t.data.session.guestCount} guests`} />
       <div className="bg-card rounded-[18px] py-1.5 px-4">
-        {b.lines.map((l: any) => <div key={l.name + l.unitPrice} className="flex items-center gap-2.5 w-full border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 min-h-10"><span className="text-muted w-6.5">{l.qty}×</span><span className="flex-1 min-w-0">{l.name}</span><span>{rupees(l.qty * l.unitPrice)}</span></div>)}
+        {b.lines.map((l: any) => <div key={l.name + l.unitPrice} className="flex items-center gap-2.5 w-full border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 min-h-10"><span className="text-muted w-6.5">{l.qty}×</span><span className="flex-1 min-w-0">{l.name}</span><span>{money(l.qty * l.unitPrice)}</span></div>)}
       </div>
       <div className="flex flex-col gap-1.5 py-0 px-1">
-        {row('Subtotal', rupees(b.subtotal))}{row(`GST ${b.taxPercent}% (CGST + SGST)`, rupees(b.tax))}{row('Total', rupees(b.total), true)}
+        {row('Subtotal', money(b.subtotal))}{row(`GST ${b.taxPercent}% (CGST + SGST)`, money(b.tax))}{row('Total', money(b.total), true)}
       </div>
       <MSec title="Split">
         <div className="flex items-center gap-2">{SPLITS.map((n) => <button key={n} className={(split === n) ? "flex-1 border-0 rounded-[12px] font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on" : "flex-1 border-0 rounded-[12px] bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)]"} onClick={() => setSplit(n)}>{n === 1 ? 'One bill' : `${n} ways`}</button>)}</div>
-        <div className="text-dim text-[12.5px] mt-2">{split === 1 ? 'Whole table pays together' : `${split} guests pay ${rupees(each)} each`}</div>
+        <div className="text-dim text-[12.5px] mt-2">{split === 1 ? 'Whole table pays together' : `${split} guests pay ${money(each)} each`}</div>
       </MSec>
       <MSec title="Payment"><div className="flex items-center gap-2">{METHODS.map(([k, l]) => <button key={k} className={(method === k) ? "flex-1 border-0 rounded-[12px] font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on" : "flex-1 border-0 rounded-[12px] bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)]"} onClick={() => setMethod(k)}>{l}</button>)}</div></MSec>
-      <div className="sticky bottom-[calc(82px_+_env(safe-area-inset-bottom))] mt-auto flex gap-2.5 pt-3 px-0 pb-1.5 bg-bg z-5 print:hidden! in-[.m-app.nonav]:bottom-[env(safe-area-inset-bottom)]"><button className="w-full border-0 font-semibold text-[15px] [transition:transform_var(--t-fast)_var(--ease)] active:[transform:scale(.98)] h-13 rounded-[26px] bg-blue2 text-[#fff]" style={{ opacity: pay.isPending ? 0.6 : 1 }} disabled={pay.isPending} onClick={() => pay.mutate()}>{pay.isPending ? 'Closing…' : `Collect ${rupees(b.total)} by ${METHODS.find((m) => m[0] === method)![1]}`}</button></div>
+      <div className="sticky bottom-[calc(82px_+_env(safe-area-inset-bottom))] mt-auto flex gap-2.5 pt-3 px-0 pb-1.5 bg-bg z-5 print:hidden! in-[.m-app.nonav]:bottom-[env(safe-area-inset-bottom)]"><button className="w-full border-0 font-semibold text-[15px] [transition:transform_var(--t-fast)_var(--ease)] active:[transform:scale(.98)] h-13 rounded-[26px] bg-blue2 text-[#fff]" style={{ opacity: pay.isPending ? 0.6 : 1 }} disabled={pay.isPending} onClick={payNow}>{pay.isPending ? 'Closing…' : `Collect ${money(b.total)} by ${METHODS.find((m) => m[0] === method)![1]}`}</button></div>
     </>
   );
 }
 
 // ---------- Profile (MW-Profile, waiter version) ----------
-const START = 18 * 60, END = 23 * 60; // tonight's shift window shown in the design
 export function WaiterProfilePage() {
   const me = useMe(); const nav = useNavigate();
-  const w = useWaiter();
-  const stats = useQuery({ queryKey: ['my-stats'], queryFn: () => api('/team/stats/me') });
+  const w = useWaiterTables();
+  const stats = useMyStats();
   const { unread } = useNotifications();
-  const logout = async () => { await api('/auth/logout', { body: {} }).catch(() => {}); session.clear(); nav({ to: '/login' }); };
-  const now = new Date(); const m = now.getHours() * 60 + now.getMinutes();
-  const pct = Math.max(0, Math.min(100, ((m - START) / (END - START)) * 100));
+  const out = useLogout();
+  const logout = async () => { await out.mutateAsync(); nav({ to: '/login' }); };
+  const pct = shiftProgress();
   const s = stats.data;
-  const nums: [string, string][] = [['Tables served', s ? String(s.tablesServed) : '–'], ['Orders taken', s ? String(s.ordersTaken) : '–'], ['Avg serve time', s ? `${s.avgServeMin}m` : '–']];
+  const nums = statNumbers(s);
   return (
     <>
       <div className="flex items-center gap-3.5">
@@ -338,15 +304,11 @@ export function WaiterProfilePage() {
 }
 
 // ---------- Take order (MW-TakeOrder) ----------
-type Mods = { spice: string; opts: string[]; note: string };
-const DEFAULT: Mods = { spice: 'Medium', opts: [], note: '' };
-const keyOf = (guest: number, dish: number) => `${guest}:${dish}`;
-
 export function TakeOrderM() {
   const search = useSearch({ strict: false }) as { table?: number };
-  const qc = useQueryClient(); const toast = useToast(); const nav = useNavigate();
-  const tables = useQuery({ queryKey: ['tables'], queryFn: () => api('/floor/tables') });
-  const menu = useQuery({ queryKey: ['menu'], queryFn: () => api('/floor/menu') });
+  const toast = useToast(); const nav = useNavigate();
+  const tables = useTables();
+  const menu = useMenu();
   const [tableId, setTableId] = useState<number | null>(search.table ? Number(search.table) : null);
   const [guests, setGuests] = useState<number | null>(null);
   const [cat, setCat] = useState<number | null>(null);
@@ -357,37 +319,28 @@ export function TakeOrderM() {
   const [custom, setCustom] = useState<any | null>(null);
   const [review, setReview] = useState(false);
   const table = tables.data?.tables.find((t: any) => t.id === tableId);
-  const g = guests ?? (table?.guests || 2);
+  const g = guestCountFor(guests, table);
   const cats: any[] = menu.data ?? [];
   const current = cat ?? cats[0]?.id;
-  const all: any[] = useMemo(() => cats.flatMap((c: any) => c.dishes), [menu.data]);
+  const all: any[] = useMemo(() => allDishes(menu.data), [menu.data]);
   const dishes: any[] = q.trim() ? all.filter((d) => d.name.toLowerCase().includes(q.trim().toLowerCase())) : (cats.find((c) => c.id === current)?.dishes ?? []);
 
-  const lines = Object.entries(qty).filter(([k, n]) => n > 0 && Number(k.split(':')[0]) <= g);
-  const count = lines.reduce((a, [, n]) => a + n, 0);
+  const lines = pickedLines(qty, g);
+  const count = pickedCount(lines);
   const dish = (id: number) => all.find((d) => d.id === id);
-  const total = lines.reduce((a, [k, n]) => a + n * (dish(Number(k.split(':')[1]))?.price ?? 0), 0);
+  const total = pickedTotal(lines, dish);
   const hasPrice = all.length > 0 && 'price' in all[0];
-  const perGuest = (n: number) => lines.filter(([k]) => Number(k.split(':')[0]) === n).reduce((a, [, c]) => a + c, 0);
-  const empty = Array.from({ length: g }, (_, i) => i + 1).filter((n) => perGuest(n) === 0).map((n) => `Guest ${n}`);
-  const bump = (dishId: number, d: number, guest = who) => { const k = keyOf(guest, dishId); setQty({ ...qty, [k]: Math.max(0, (qty[k] ?? 0) + d) }); };
-  const setMod = (dishId: number, patch: Partial<Mods>) => setMods({ ...mods, [dishId]: { ...DEFAULT, ...(mods[dishId] ?? {}), ...patch } });
-  const summary = (dishId: number) => { const m = mods[dishId]; const d = dish(dishId); return m ? [...(d?.hasSpice ? [`${m.spice} spicy`] : []), ...m.opts, ...(m.note ? [`“${m.note}”`] : [])].join(' · ') : ''; };
+  const perGuest = (n: number) => pickedForGuest(lines, n);
+  const empty = guestsWithNothing(lines, g);
+  const bump = (dishId: number, d: number, guest = who) => { const k = lineKey(guest, dishId); setQty({ ...qty, [k]: Math.max(0, (qty[k] ?? 0) + d) }); };
+  const setMod = (dishId: number, patch: Partial<Mods>) => setMods({ ...mods, [dishId]: { ...DEFAULT_MODS, ...(mods[dishId] ?? {}), ...patch } });
+  const summary = (dishId: number) => modsSummary(mods[dishId], dish(dishId));
 
-  const send = useMutation({
-    mutationFn: async () => {
-      let sessionId = table.sessionId;
-      if (!sessionId || guests) sessionId = (await api('/floor/sessions', { body: { tableId, guestCount: g } })).id;
-      const items = lines.map(([k, n]) => {
-        const [guestNo, dishId] = k.split(':').map(Number);
-        const m = mods[dishId] ?? DEFAULT;
-        return { dishId, qty: n, guestNo, spice: dish(dishId)?.hasSpice ? m.spice : null, options: m.opts, note: m.note };
-      });
-      return api('/floor/orders', { body: { sessionId, items } });
-    },
-    onSuccess: () => { qc.invalidateQueries(); toast('Sent to the kitchen'); setReview(false); nav({ to: '/w/table/$id', params: { id: String(tableId) }, replace: true }); },
-    onError: (e) => toast((e as Error).message),
-  });
+  const send = useSendOrder();
+  const submit = () => send.mutate(
+    { tableId: tableId!, sessionId: table.sessionId, reseat: !!guests, guestCount: g, items: buildOrderItems(lines, mods, dish) },
+    { onSuccess: () => { toast('Sent to the kitchen'); setReview(false); nav({ to: '/w/table/$id', params: { id: String(tableId) }, replace: true }); }, onError: (e) => toast((e as Error).message) },
+  );
 
   if (!tables.data || !menu.data) return <><MHead title="Take order" /><Loading /></>;
   const stepper = (
@@ -398,7 +351,7 @@ export function TakeOrderM() {
     </span>
   );
   const sub = table ? `${table.area} · ${table.seats} seats${table.waiter ? ' · ' + table.waiter.split(' ')[0] : ''}` : 'Pick a table';
-  const cartGuests = [...new Set(lines.map(([k]) => Number(k.split(':')[0])))].sort((a, b) => a - b);
+  const cartGuests = pickedGuestNos(lines);
   return (
     <>
       <MHead title={table ? `Table ${table.code}` : 'Take order'} sub={table ? `${table.sessionId ? 'Add items' : 'New order'} · ${sub}` : sub} right={table ? <span className="pt-1">{stepper}</span> : undefined} />
@@ -409,21 +362,21 @@ export function TakeOrderM() {
       <div className="flex items-center gap-1.5">
         <span className="text-dim text-[12.5px] mr-0.5">For</span>
         <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&_button]:flex-none [&_button]:h-7.5 [&_button]:py-0 [&_button]:px-2.5 [&_button]:rounded-[15px] [&_button]:border [&_button]:border-edge [&_button]:bg-transparent [&_button]:text-muted [&_button]:font-semibold [&_button]:text-[12px] [&_button]:whitespace-nowrap [&_button.on]:bg-[rgba(59,130,246,.16)] [&_button.on]:border-blue2 [&_button.on]:text-[#9cc3fa] in-[.m-app]:py-1.75 in-[.m-app]:px-0 wfor">
-          {Array.from({ length: g + 1 }, (_, n) => (n + 1) % (g + 1)).map((n) => { const c = n === 0 ? 0 : perGuest(n); return <button key={n} className={(n === who) ? "on" : ""} onClick={() => setWho(n)}>{n === 0 ? 'Shared' : `Guest ${n}${c ? ' · ' + c : ''}`}</button>; })}
+          {forChips(g).map((n) => { const c = n === 0 ? 0 : perGuest(n); return <button key={n} className={(n === who) ? "on" : ""} onClick={() => setWho(n)}>{n === 0 ? 'Shared' : `Guest ${n}${c ? ' · ' + c : ''}`}</button>; })}
         </div>
       </div>
 
       {dishes.length === 0 && <Empty>No dishes found</Empty>}
       {dishes.map((d) => {
-        const n = qty[keyOf(who, d.id)] ?? 0; const out = !d.available; const sum = summary(d.id);
-        const others = Array.from({ length: g + 1 }, (_, k) => k).filter((k) => k !== who && (qty[keyOf(k, d.id)] ?? 0) > 0).map((k) => `${k === 0 ? 'Shared' : 'G' + k} ×${qty[keyOf(k, d.id)]}`);
+        const n = qty[lineKey(who, d.id)] ?? 0; const out = !d.available; const sum = summary(d.id);
+        const others = pickedElsewhere(qty, d.id, who, g);
         return (
           <div key={d.id} className={(out) ? "bg-card rounded-[16px] p-3 flex flex-col gap-2.5 [animation:rise_var(--t-base)_var(--ease)_backwards] opacity-50" : "bg-card rounded-[16px] p-3 flex flex-col gap-2.5 [animation:rise_var(--t-base)_var(--ease)_backwards]"}>
             <div className="flex gap-3 items-stretch">
               <span className="w-16 h-16 rounded-[12px] bg-line flex items-center justify-center font-bold text-[20px] text-dim flex-none">{d.name[0]}</span>
               <div className="flex-1 min-w-0 flex flex-col">
                 <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[2px] flex-none" style={{ border: `1.5px solid ${d.veg ? 'var(--color-green)' : 'var(--color-red)'}` }} /><b className="whitespace-nowrap overflow-hidden text-ellipsis">{d.name}</b></div>
-                <div className="text-dim text-[12.5px]">{'price' in d ? rupees(d.price) + ' · ' : ''}{d.prepMinutes} min{others.length > 0 && <span className="text-blue"> · {others.join(', ')}</span>}</div>
+                <div className="text-dim text-[12.5px]">{'price' in d ? money(d.price) + ' · ' : ''}{d.prepMinutes} min{others.length > 0 && <span className="text-blue"> · {others.join(', ')}</span>}</div>
                 <div className="flex items-center gap-2.5 justify-between mt-auto">
                   {n > 0 && !out ? <button className="flex items-center border-0 bg-transparent p-0 text-blue font-semibold [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] h-8! gap-1 text-[13px]" onClick={() => setCustom(d)}><Icon name="pen" size={14} sw={2} />{summary(d.id) ? 'Edit changes' : 'Customize'}</button> : <span />}
                   {out ? <b className="text-dim text-[12.5px]">Sold out</b> : n === 0
@@ -439,15 +392,15 @@ export function TakeOrderM() {
 
       <div className="sticky bottom-[calc(82px_+_env(safe-area-inset-bottom))] mt-auto flex pt-3 px-0 pb-1.5 bg-bg z-5 print:hidden! in-[.m-app.nonav]:bottom-[env(safe-area-inset-bottom)] flex-col gap-2">
         {count > 0 && empty.length > 0 && g > 1 && <div className="text-[12.5px] text-[#f5c27a]">{empty.join(' and ')} {empty.length > 1 ? 'have' : 'has'} nothing yet</div>}
-        <button className="w-full h-13 border-0 rounded-[26px] bg-blue2 text-[#fff] flex items-center justify-between py-0 px-5 font-semibold text-[15px] disabled:opacity-45" disabled={!count || !table} onClick={() => setReview(true)}><span>Review {count} item{count === 1 ? '' : 's'}{hasPrice ? ` · ${rupees(total)}` : ''}</span><span>Next</span></button>
+        <button className="w-full h-13 border-0 rounded-[26px] bg-blue2 text-[#fff] flex items-center justify-between py-0 px-5 font-semibold text-[15px] disabled:opacity-45" disabled={!count || !table} onClick={() => setReview(true)}><span>Review {count} item{count === 1 ? '' : 's'}{hasPrice ? ` · ${money(total)}` : ''}</span><span>Next</span></button>
       </div>
 
       {custom && (
         <Modal title={custom.name} onClose={() => setCustom(null)}>
           {custom.description && <div className="text-muted">{custom.description}</div>}
-          {custom.hasSpice && <div><div className="text-muted text-[12.5px] mb-2">Spice level</div><div className="flex items-center gap-1.5">{SPICE.map((x) => <button key={x} className={((mods[custom.id] ?? DEFAULT).spice === x) ? "flex-1 border-0 font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on h-9! rounded-[18px] text-[12.5px]" : "flex-1 border-0 bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] h-9! rounded-[18px] text-[12.5px]"} onClick={() => setMod(custom.id, { spice: x })}>{x === 'Extra spicy' ? 'Extra' : x}</button>)}</div></div>}
-          {custom.options?.length > 0 && <div><div className="text-muted text-[12.5px] mb-2">Options</div><div className="flex items-center flex-wrap gap-1.5">{custom.options.map((o: string) => { const m = mods[custom.id] ?? DEFAULT; const on = m.opts.includes(o); return <button key={o} className={(on) ? "border-0 font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on flex-none h-9! py-0 px-3.5 rounded-[18px] text-[12.5px]" : "border-0 bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] flex-none h-9! py-0 px-3.5 rounded-[18px] text-[12.5px]"} onClick={() => setMod(custom.id, { opts: on ? m.opts.filter((y) => y !== o) : [...m.opts, o] })}>{o}</button>; })}</div></div>}
-          <label className="flex flex-col gap-1.5 text-[13px] text-muted">Note for the kitchen<textarea className="w-full rounded-[12px] border border-edge bg-chip text-fg [outline:0] h-auto py-3 px-3.5 resize-y focus:border-blue" rows={2} maxLength={200} placeholder="e.g. less oil, sauce on the side" value={(mods[custom.id] ?? DEFAULT).note} onChange={(e) => setMod(custom.id, { note: e.target.value })} /></label>
+          {custom.hasSpice && <div><div className="text-muted text-[12.5px] mb-2">Spice level</div><div className="flex items-center gap-1.5">{SPICE.map((x) => <button key={x} className={((mods[custom.id] ?? DEFAULT_MODS).spice === x) ? "flex-1 border-0 font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on h-9! rounded-[18px] text-[12.5px]" : "flex-1 border-0 bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] h-9! rounded-[18px] text-[12.5px]"} onClick={() => setMod(custom.id, { spice: x })}>{x === 'Extra spicy' ? 'Extra' : x}</button>)}</div></div>}
+          {custom.options?.length > 0 && <div><div className="text-muted text-[12.5px] mb-2">Options</div><div className="flex items-center flex-wrap gap-1.5">{custom.options.map((o: string) => { const m = mods[custom.id] ?? DEFAULT_MODS; const on = m.opts.includes(o); return <button key={o} className={(on) ? "border-0 font-semibold h-11 bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] on flex-none h-9! py-0 px-3.5 rounded-[18px] text-[12.5px]" : "border-0 bg-chip text-muted font-semibold h-11 in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] flex-none h-9! py-0 px-3.5 rounded-[18px] text-[12.5px]"} onClick={() => setMod(custom.id, { opts: on ? m.opts.filter((y) => y !== o) : [...m.opts, o] })}>{o}</button>; })}</div></div>}
+          <label className="flex flex-col gap-1.5 text-[13px] text-muted">Note for the kitchen<textarea className="w-full rounded-[12px] border border-edge bg-chip text-fg [outline:0] h-auto py-3 px-3.5 resize-y focus:border-blue" rows={2} maxLength={200} placeholder="e.g. less oil, sauce on the side" value={(mods[custom.id] ?? DEFAULT_MODS).note} onChange={(e) => setMod(custom.id, { note: e.target.value })} /></label>
           <button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" onClick={() => setCustom(null)}>Done</button>
         </Modal>
       )}
@@ -458,20 +411,20 @@ export function TakeOrderM() {
           {cartGuests.map((gn) => (
             <div key={gn}>
               <div className="text-dim text-[12.5px] font-semibold mb-0.5">{gn ? `Guest ${gn}` : 'Shared'}</div>
-              {lines.filter(([k]) => Number(k.split(':')[0]) === gn).map(([k, n]) => {
-                const dishId = Number(k.split(':')[1]); const d = dish(dishId); const sum = summary(dishId);
+              {lines.filter(([k]) => lineGuestNo(k) === gn).map(([k, n]) => {
+                const dishId = lineDishId(k); const d = dish(dishId); const sum = summary(dishId);
                 return (
                   <div key={k} className="flex items-center border-b border-b-line stagger last:border-b-0 py-2.5 px-0 gap-2.5">
-                    <div className="flex-1 min-w-0"><b>{d?.name}</b>{sum && <div className="text-[12.5px] text-taupe">{sum}</div>}{d && 'price' in d && <div className="text-dim text-[12.5px]">{rupees(d.price * n)}</div>}</div>
+                    <div className="flex-1 min-w-0"><b>{d?.name}</b>{sum && <div className="text-[12.5px] text-taupe">{sum}</div>}{d && 'price' in d && <div className="text-dim text-[12.5px]">{money(d.price * n)}</div>}</div>
                     <span className="inline-flex items-center h-8.5 rounded-[17px] bg-chip2 [&_button]:w-8.5 [&_button]:h-8.5 [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-[17px] [&_button]:text-fg [&_b]:min-w-4 [&_b]:text-center wstep"><button aria-label={`Remove one ${d?.name}`} onClick={() => bump(dishId, -1, gn)}>−</button><b>{n}</b><button aria-label={`Add one ${d?.name}`} onClick={() => bump(dishId, 1, gn)}>+</button></span>
                   </div>
                 );
               })}
             </div>
           ))}
-          {hasPrice && total > 0 && <div className="flex items-center gap-2.5"><span className="text-muted flex-1 min-w-0">Total before tax</span><b className="text-[18px]">{rupees(total)}</b></div>}
+          {hasPrice && total > 0 && <div className="flex items-center gap-2.5"><span className="text-muted flex-1 min-w-0">Total before tax</span><b className="text-[18px]">{money(total)}</b></div>}
           {send.error && <div className="text-red text-[13.5px]">{(send.error as Error).message}</div>}
-          <button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={!count || !table || send.isPending} onClick={() => send.mutate()}>{send.isPending ? 'Sending…' : `Send to kitchen · ${count} item${count === 1 ? '' : 's'}`}</button>
+          <button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={!count || !table || send.isPending} onClick={submit}>{send.isPending ? 'Sending…' : `Send to kitchen · ${count} item${count === 1 ? '' : 's'}`}</button>
         </Modal>
       )}
     </>

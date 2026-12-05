@@ -31,6 +31,8 @@ const hostless = (p: string) => p === '/api/health' || p === '/api/public' || p.
 app.use('/api/*', (c, next) => (hostless(c.req.path) ? next() : resolveTenant(c, next)));
 
 app.get('/api/health', (c) => c.json({ ok: true }));
+// who am I talking to: the restaurant behind this address (restaurant hosts only; the product and platform hosts have no restaurant, so they get 404)
+app.get('/api/tenant', (c) => { const t = c.get('tenant'); return c.json({ name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding }); });
 app.route('/api/public', publicApi);
 app.route('/api/platform', platform);
 app.route('/api/auth', auth);

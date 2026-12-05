@@ -1,11 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { api, session } from '../../api';
+import { useLogin, usePinLogin } from '@dineos/core';
 import { homeFor, Icon, useIsMobile } from '../../ui';
 import { MEmail, MPin, MWelcome, type Role } from './MobileAuth';
-
-// data calls shared by the desktop forms and the phone screens
-const signIn = (kind: 'pin' | 'email', a: string, b: string) => api(kind === 'pin' ? '/auth/pin' : '/auth/login', { body: kind === 'pin' ? { phone: a, pin: b } : { email: a, password: b }, token: null });
 
 function Split({ children }: { children: ReactNode }) {
   return (
@@ -30,6 +27,9 @@ function Split({ children }: { children: ReactNode }) {
 export function Login() {
   const nav = useNavigate();
   const mobile = useIsMobile();
+  const emailLogin = useLogin(); const pinLogin = usePinLogin();
+  // one sign-in call for the desktop forms and the phone screens (the hook saves the session)
+  const signIn = (kind: 'pin' | 'email', a: string, b: string) => (kind === 'pin' ? pinLogin.mutateAsync({ phone: a, pin: b }) : emailLogin.mutateAsync({ email: a, password: b }));
   const [mode, setMode] = useState<null | 'email' | 'pin'>(null);
   const [role, setRole] = useState('Owner');
   const [a, setA] = useState(''); const [b, setB] = useState('');
@@ -38,12 +38,12 @@ export function Login() {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
       const r = await signIn(mode === 'pin' ? 'pin' : 'email', a.trim(), b);
-      session.set(r); nav({ to: homeFor(r.staff.role) });
+      nav({ to: homeFor(r.staff.role) });
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   if (mobile) {
     const phoneSignIn = async (kind: 'pin' | 'email', a: string, b: string) => {
-      try { const r = await signIn(kind, a, b); session.set(r); nav({ to: homeFor(r.staff.role) }); } catch (x) { return (x as Error).message; }
+      try { const r = await signIn(kind, a, b); nav({ to: homeFor(r.staff.role) }); } catch (x) { return (x as Error).message; }
     };
     if (mode === 'email') return <MEmail role={role.toLowerCase() as Role} onBack={() => setMode(null)} onStaff={() => setMode('pin')} submit={(e, p) => phoneSignIn('email', e, p)} />;
     if (mode === 'pin') return <MPin onBack={() => setMode(null)} onManager={() => { setRole('Manager'); setMode('email'); }} submit={(ph, pin) => phoneSignIn('pin', ph, pin)} />;

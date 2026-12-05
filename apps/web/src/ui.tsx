@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { api, session, useLive, type Me } from './api';
-import { useNotifications } from './notify';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isManagerTeam } from '@dineos/shared';
+import { useChef, useLive, useLogout, useNotifications, useSession, useWaiterTables, type Me } from '@dineos/core';
 
 // ---------- icons (stroke icons from the design) ----------
 const P: Record<string, string> = {
@@ -90,42 +89,6 @@ const TABS: Record<string, Tab[]> = {
 };
 const tabOn = (t: Tab, path: string) => !!t.to && (path === t.to || (t.to === '/c' && (path.startsWith('/c/station') || path.startsWith('/c/ticket'))) || (t.to === '/w/tables' ? path.startsWith('/w/table') : t.to !== '/w' && t.to !== '/c' && path.startsWith(t.to + '/')));
 
-/** "T1 to T7" for a run of codes, otherwise a comma list */
-export function tableRange(codes: string[]) {
-  if (!codes.length) return 'No tables';
-  const m = codes.map((c) => c.match(/^([A-Za-z]*)(\d+)$/));
-  if (codes.length > 1 && m.every(Boolean) && m.every((x) => x![1] === m[0]![1])) {
-    const n = m.map((x) => Number(x![2])).sort((a, b) => a - b);
-    if (n.every((v, i) => i === 0 || v === n[i - 1] + 1)) return `${m[0]![1]}${n[0]} to ${m[0]![1]}${n[n.length - 1]}`;
-  }
-  return codes.join(', ');
-}
-
-/** My tables, area and break state for the waiter (shared by the phone shell and the waiter pages) */
-export function useWaiter(enabled = true) {
-  const me = session.get()?.staff;
-  const qc = useQueryClient();
-  const tables = useQuery({ queryKey: ['tables'], queryFn: () => api('/floor/tables'), enabled });
-  const meQ = useQuery({ queryKey: ['me'], queryFn: () => api('/auth/me'), enabled });
-  const brk = useMutation({ mutationFn: (onBreak: boolean) => api(`/team/staff/${me!.id}`, { method: 'PATCH', body: { onBreak } }), onSuccess: () => qc.invalidateQueries() });
-  const list: any[] = tables.data?.tables ?? [];
-  const onBreak: boolean = meQ.data?.staff.onBreak ?? false;
-  return { me: me!, tables, list, onBreak, toggleBreak: () => brk.mutate(!onBreak), sub: list.length ? `Tables ${tableRange(list.map((t) => t.code))} · ${list[0].area}` : 'No tables assigned' };
-}
-
-/** The shared station queue plus my own state (capacity, break) for the chef (phone shell and chef pages) */
-export function useChef(enabled = true) {
-  const me = session.get()?.staff;
-  const qc = useQueryClient();
-  const queue = useQuery({ queryKey: ['queue'], queryFn: () => api('/kitchen/queue'), refetchInterval: 15000, enabled });
-  const brk = useMutation({ mutationFn: (onBreak: boolean) => api(`/team/staff/${me!.id}`, { method: 'PATCH', body: { onBreak } }), onSuccess: () => qc.invalidateQueries() });
-  const d = queue.data;
-  const onBreak: boolean = d?.chefs.find((c: any) => c.id === me?.id)?.onBreak ?? false;
-  const limit: number = d?.me?.maxParallel ?? 4;
-  const mine: number = d ? d.cooking.filter((i: any) => i.claimedBy === me?.id).length : 0;
-  return { me: me!, queue, d, onBreak, limit, mine, full: mine >= limit, toggleBreak: () => brk.mutate(!onBreak), sub: d ? `${d.station.name} station` : ' ' };
-}
-
 const C_TABS = ['/c', '/c/done', '/c/stock', '/c/profile'];
 const C_NO_NAV = ['/c/ticket'];
 
@@ -142,7 +105,7 @@ function MobileShell({ me, online, path, logout, children }: { me: Me; online: b
   const floor = me.role === 'waiter' || me.role === 'chef';
   const { unread } = useNotifications(!floor);
   const waiter = me.role === 'waiter';
-  const w = useWaiter(waiter);
+  const w = useWaiterTables(waiter);
   const chef = me.role === 'chef';
   const c = useChef(chef);
   const duty = waiter ? w : c;
@@ -217,7 +180,9 @@ function MobileShell({ me, online, path, logout, children }: { me: Me; online: b
 }
 
 export function Shell({ children, roles }: { children: ReactNode; roles: string[] }) {
-  const s = session.get();
+  const { token, staff, signedIn } = useSession();
+  const s = signedIn ? { token: token!, staff: staff! } : null;
+  const signOut = useLogout();
   const nav = useNavigate();
   const mobile = useIsMobile();
   const path = useRouterState({ select: (r) => r.location.pathname });
@@ -234,7 +199,7 @@ export function Shell({ children, roles }: { children: ReactNode; roles: string[
   if (!s || !roles.includes(s.staff.role)) return null;
   const me = s.staff;
   const items = NAV[me.role === 'owner' ? 'manager' : me.role];
-  const logout = async () => { await api('/auth/logout', { body: {} }).catch(() => {}); session.clear(); nav({ to: '/login' }); };
+  const logout = async () => { await signOut.mutateAsync(); nav({ to: '/login' }); };
   const sub = me.role === 'waiter' ? 'Waiter' : me.role === 'chef' ? 'Chef' : ROLE_LABEL[me.role] + ' · Spice Garden';
   if (mobile) return <MeCtx.Provider value={me}><MobileShell me={me} online={online} path={path} logout={logout}>{children}</MobileShell></MeCtx.Provider>;
   return (
@@ -243,16 +208,16 @@ export function Shell({ children, roles }: { children: ReactNode; roles: string[
         <Link to={homeFor(me.role)} className="font-brand font-bold in-[.top]:text-[22px]">DineOS</Link>
         <span className="role">{ROLE_LABEL[me.role]}</span>
         <span className="flex-1 min-w-0" />
-        {['owner', 'manager', 'admin'].includes(me.role) && <label className="flex items-center gap-2 h-10 w-80 max-w-[36vw] py-0 px-3.5 rounded-[20px] bg-chip text-muted phone:hidden [&_input]:flex-1 [&_input]:min-w-0 [&_input]:border-0 [&_input]:[outline:0] [&_input]:bg-transparent"><Icon name="search" size={18} /><input type="search" aria-label="Search" placeholder="Search orders, dishes, tables" onKeyDown={(e) => { if (e.key === 'Enter') nav({ to: '/orders', search: { q: (e.target as HTMLInputElement).value } as any }); }} /></label>}
+        {isManagerTeam(me.role) && <label className="flex items-center gap-2 h-10 w-80 max-w-[36vw] py-0 px-3.5 rounded-[20px] bg-chip text-muted phone:hidden [&_input]:flex-1 [&_input]:min-w-0 [&_input]:border-0 [&_input]:[outline:0] [&_input]:bg-transparent"><Icon name="search" size={18} /><input type="search" aria-label="Search" placeholder="Search orders, dishes, tables" onKeyDown={(e) => { if (e.key === 'Enter') nav({ to: '/orders', search: { q: (e.target as HTMLInputElement).value } as any }); }} /></label>}
         <span className="flex-1 min-w-0" />
         <span className="flex items-center gap-1.5 text-[13px] font-semibold text-muted"><span className="w-2 h-2 rounded-[4px] inline-block flex-none [transition:background-color_var(--t-base)_var(--ease)]" style={{ background: online ? 'var(--color-green)' : 'var(--color-amber)' }} />{online ? 'Live' : 'Connecting'}</span>
         {me.role === 'waiter' && <Link to="/w/alerts" className="w-11 h-11 flex items-center justify-center border-0 bg-transparent relative rounded-[22px] [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_.badge]:absolute [&_.badge]:top-2.75 [&_.badge]:right-3 [&_.badge]:w-2 [&_.badge]:h-2 [&_.badge]:rounded-[4px] [&_.badge]:bg-blue2 active:[transform:scale(.98)]" aria-label="Alerts"><Icon name="bell" size={22} /></Link>}
-        <div className="relative [&>button]:border-0 [&>button]:p-0 [&>button]:bg-transparent">
+        <div className="menu-wrap relative [&>button]:border-0 [&>button]:p-0 [&>button]:bg-transparent">
           <button onClick={() => setOpen(!open)} aria-label="Account menu" aria-expanded={open}><span className="w-9 h-9 rounded-[18px] bg-chip2 flex items-center justify-center font-semibold flex-none">{me.name[0]}</span></button>
           {open && (
             <div className="absolute right-0 top-11.5 w-60 p-1.5 rounded-[14px] bg-card border border-line2 shadow-[0_12px_32px_rgba(0,0,0,.5)] z-40 [&_.who]:pt-2.5 [&_.who]:px-3 [&_.who]:pb-3 [&_.who]:border-b [&_.who]:border-b-line2 [&_.who]:mb-1.5 [&_a]:flex [&_a]:items-center [&_a]:gap-2.5 [&_a]:w-full [&_a]:h-10 [&_a]:py-0 [&_a]:px-3 [&_a]:rounded-[8px] [&_a]:border-0 [&_a]:bg-transparent [&_a]:text-[14px] [&_a]:text-left [&_button.item]:flex [&_button.item]:items-center [&_button.item]:gap-2.5 [&_button.item]:w-full [&_button.item]:h-10 [&_button.item]:py-0 [&_button.item]:px-3 [&_button.item]:rounded-[8px] [&_button.item]:border-0 [&_button.item]:bg-transparent [&_button.item]:text-[14px] [&_button.item]:text-left [&_a:hover]:bg-chip [&_button.item:hover]:bg-chip [&_hr]:border-0 [&_hr]:h-0.25 [&_hr]:bg-line2 [&_hr]:my-1.5 [&_hr]:mx-0" role="menu">
               <div className="who"><div className="font-semibold">{me.name}</div><div className="text-dim text-[12.5px]">{sub}</div></div>
-              {['owner', 'manager', 'admin'].includes(me.role) && <Link to="/settings"><Icon name="settings" size={18} />Settings</Link>}
+              {isManagerTeam(me.role) && <Link to="/settings"><Icon name="settings" size={18} />Settings</Link>}
               <hr />
               <button className="text-red item" onClick={logout}><Icon name="logout" size={18} />Log out</button>
             </div>
@@ -310,5 +275,3 @@ export const STATUS_COLOR: Record<string, string> = { waiting: 'var(--color-mute
 export const TABLE_STATE: Record<string, [string, string]> = {
   free: ['Free', '#3a3a40'], seated: ['Seated', 'var(--color-blue)'], eating: ['Food on the way', 'var(--color-amber)'], ready: ['Food ready', 'var(--color-green)'], served: ['Eating', 'var(--color-taupe)'], billing: ['Bill asked', 'var(--color-red)'],
 };
-export const ago = (d: string | Date | null) => { if (!d) return ''; const m = Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
-export const mins = (d: string | Date | null) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)) : 0);

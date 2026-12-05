@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { ITEM_LABEL, rupees, SPICE, type ItemStatus } from '@dineos/shared';
-import { api, guestSession, useLive } from '../../api';
+import { useGuestActions, useGuestAuth, useGuestSession, useGuestStart, useGuestTable, useGuestVerify, useLive } from '@dineos/core';
 import { ErrorText, Icon, Loading, Modal, Stepper, STATUS_COLOR, useToast, StatusDot } from '../../ui';
 
 const ORDER = ['signin', 'verify', 'name', 'guests', 'menu', 'review', 'track', 'bill', 'thanks'];
@@ -12,24 +11,25 @@ type Line = { key: number; dishId: number; name: string; price: number; qty: num
 /** Customer QR flow on the phone: Sign in → Verify → Name → Guests → Menu → Review → Track → Bill → Thanks */
 export default function Guest() {
   const { qr } = useParams({ strict: false }) as { qr: string };
-  const saved = guestSession.get(qr);
+  const guestAuth = useGuestAuth(qr);
+  const saved = guestAuth.get();
   const [token, setToken] = useState<string | null>(saved?.token ?? null);
   const [step, setStep] = useState<Step>(saved ? 'track' : 'signin');
   const [phone, setPhone] = useState(''); const [devCode, setDevCode] = useState<string | undefined>();
   const [cart, setCart] = useState<Line[]>([]);
   const [guests, setGuests] = useState(2);
-  const toast = useToast(); const qc = useQueryClient();
+  const toast = useToast();
   // slide direction: forward = new step enters from the right, back = from the left
   const prev = useRef<Step>(step); const dir = useRef<'fwd' | 'back'>('fwd');
   if (prev.current !== step) { dir.current = ORDER.indexOf(step) < ORDER.indexOf(prev.current) && !(prev.current === 'track' && step === 'menu') ? 'back' : 'fwd'; prev.current = step; }
   useLive(token);
-  const info = useQuery({ queryKey: ['g-table', qr], queryFn: () => api(`/guest/table/${qr}`, { token: null }) });
-  const ses = useQuery({ queryKey: ['g-session', token], queryFn: () => api('/guest/me/session', { token }), enabled: !!token, retry: false });
-  const g = (path: string, body?: unknown, method?: string) => api(path, { body, token, method });
-  useEffect(() => { if (ses.error) { guestSession.clear(qr); setToken(null); setStep('signin'); } }, [ses.error]);
+  const info = useGuestTable(qr);
+  const ses = useGuestSession(token);
+  const guest = useGuestActions(token);
+  useEffect(() => { if (ses.error) { guestAuth.clear(); setToken(null); setStep('signin'); } }, [ses.error]);
   useEffect(() => { if (ses.data?.paid && step !== 'thanks') setStep('thanks'); }, [ses.data?.paid]);
   useEffect(() => { if (ses.data && step === 'track' && ses.data.items.length === 0) setStep('menu'); }, [ses.data]);
-  const call = useMutation({ mutationFn: () => g('/guest/me/call', { note: '' }), onSuccess: () => toast('Your waiter is on the way'), onError: (e) => toast((e as Error).message) });
+  const call = { mutate: () => guest.callWaiter.mutate('', { onSuccess: () => toast('Your waiter is on the way'), onError: (e) => toast((e as Error).message) }) };
 
   const view = (() => {
   if (info.error) return <div className="max-w-120 my-0 mx-auto min-h-screen pt-4 px-5 pb-30 flex flex-col gap-4.5"><div className="text-red text-[13.5px] mt-20">{(info.error as Error).message}</div></div>;
@@ -45,9 +45,9 @@ export default function Guest() {
 
   if (step === 'signin' || step === 'verify') return <SignIn qr={qr} restaurant={restaurant} table={table} step={step} phone={phone} devCode={devCode}
     onSent={(p: string, code?: string) => { setPhone(p); setDevCode(code); setStep('verify'); }} onBack={() => setStep('signin')}
-    onVerified={(r: any) => { setToken(r.token); guestSession.set(qr, { token: r.token, name: r.customer.name }); setStep(r.needsName ? 'name' : r.needsGuests ? 'guests' : 'menu'); }} />;
+    onVerified={(r: any) => { setToken(r.token); guestAuth.save(r.token, r.customer.name); setStep(r.needsName ? 'name' : r.needsGuests ? 'guests' : 'menu'); }} />;
 
-  if (step === 'name') return <NameStep onDone={async (name) => { await g('/guest/me/name', { name }); guestSession.set(qr, { token: token!, name }); setStep('guests'); }} />;
+  if (step === 'name') return <NameStep onDone={async (name) => { await guest.setName.mutateAsync(name); guestAuth.save(token!, name); setStep('guests'); }} />;
 
   if (step === 'guests') return (
     <div className="max-w-120 my-0 mx-auto min-h-screen pt-4 px-5 pb-30 flex flex-col gap-4.5">
@@ -55,7 +55,7 @@ export default function Guest() {
       <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px] mt-10">How many guests?</h1>
       <div className="text-muted">So the kitchen can plate for everyone</div>
       <div className="flex gap-2 flex-wrap [&_button]:h-8.5 [&_button]:py-0 [&_button]:px-3.5 [&_button]:rounded-[17px] [&_button]:border [&_button]:border-edge [&_button]:bg-transparent [&_button]:text-muted [&_button]:font-medium [&_button.on]:bg-fg [&_button.on]:text-bg [&_button.on]:border-fg [&_button.on]:font-semibold [&_button]:whitespace-nowrap [&_button]:flex-none [&_button]:[transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_button:active]:[transform:scale(.98)]">{[1, 2, 3, 4, 5, 6, 8].map((n) => <button key={n} className={(guests === n) ? "on min-w-13 h-12! rounded-[24px]! text-[16px]" : "min-w-13 h-12! rounded-[24px]! text-[16px]"} onClick={() => setGuests(n)}>{n}</button>)}</div>
-      <div className="fixed left-0 right-0 bottom-0 pt-3 px-5 pb-[calc(16px_+_env(safe-area-inset-bottom))] bg-[linear-gradient(transparent,_var(--color-bg)_30%)] [&>div]:max-w-110 [&>div]:my-0 [&>div]:mx-auto"><div><button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" onClick={async () => { await g('/guest/me/guests', { count: guests }); setStep('menu'); }}>Continue</button></div></div>
+      <div className="fixed left-0 right-0 bottom-0 pt-3 px-5 pb-[calc(16px_+_env(safe-area-inset-bottom))] bg-[linear-gradient(transparent,_var(--color-bg)_30%)] [&>div]:max-w-110 [&>div]:my-0 [&>div]:mx-auto"><div><button className="py-0 px-4.5 border-0 bg-blue2 text-[#fff] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-[24px] text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" onClick={async () => { await guest.setGuests.mutateAsync(guests); setStep('menu'); }}>Continue</button></div></div>
     </div>
   );
 
@@ -64,7 +64,7 @@ export default function Guest() {
   if (step === 'review') {
     const total = cart.reduce((a, l) => a + l.price * l.qty, 0);
     return <PlaceOrder head={head('Review order', `Table ${table.code}`, 'menu')} cart={cart} setCart={setCart} total={total}
-      onPlace={async () => { await g('/guest/me/orders', { items: cart.map(({ dishId, qty, guestNo, spice, options, note }) => ({ dishId, qty, guestNo, spice, options, note })) }); setCart([]); qc.invalidateQueries(); setStep('track'); toast('Order sent to the kitchen'); }} />;
+      onPlace={async () => { await guest.order.mutateAsync(cart.map(({ dishId, qty, guestNo, spice, options, note }) => ({ dishId, qty, guestNo, spice, options, note }))); setCart([]); setStep('track'); toast('Order sent to the kitchen'); }} />;
   }
 
   if (!ses.data) return <div className="max-w-120 my-0 mx-auto min-h-screen pt-4 px-5 pb-30 flex flex-col gap-4.5"><Loading /></div>;
@@ -80,14 +80,14 @@ export default function Guest() {
     </div>
   );
 
-  if (step === 'bill') return <BillStep head={head('Bill', `Table ${table.code}`, 'track')} s={s} onAsk={async (method: string) => { await g('/guest/me/bill', { method }); qc.invalidateQueries(); toast('Your waiter is bringing the bill'); }} />;
+  if (step === 'bill') return <BillStep head={head('Bill', `Table ${table.code}`, 'track')} s={s} onAsk={async (method: string) => { await guest.requestBill.mutateAsync(method as 'cash' | 'upi' | 'card'); toast('Your waiter is bringing the bill'); }} />;
 
   return (
     <div className="max-w-120 my-0 mx-auto min-h-screen pt-4 px-5 pb-30 flex flex-col gap-4.5 justify-center text-center items-center">
       <span className="font-brand font-bold in-[.top]:text-[22px] text-[22px]!">{restaurant.name}</span>
-      <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px] mt-6">Thank you{guestSession.get(qr)?.name ? ', ' + guestSession.get(qr)!.name : ''}!</h1>
+      <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px] mt-6">Thank you{guestAuth.get()?.name ? ', ' + guestAuth.get()!.name : ''}!</h1>
       <div className="text-muted">Paid {rupees(s.totals.total)} · see you again soon</div>
-      <button className="h-10 py-0 px-4.5 rounded-[20px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] bg-transparent border border-edge text-fg active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11 mt-6" onClick={() => { guestSession.clear(qr); setToken(null); setStep('signin'); }}>Done</button>
+      <button className="h-10 py-0 px-4.5 rounded-[20px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] bg-transparent border border-edge text-fg active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11 mt-6" onClick={() => { guestAuth.clear(); setToken(null); setStep('signin'); }}>Done</button>
     </div>
   );
   })();
@@ -95,10 +95,11 @@ export default function Guest() {
 }
 
 function SignIn({ qr, restaurant, table, step, phone, devCode, onSent, onVerified, onBack }: any) {
+  const start = useGuestStart(qr); const check = useGuestVerify(qr);
   const [p, setP] = useState(phone); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const [code, setCode] = useState(['', '', '', '', '', '']); const refs = useRef<(HTMLInputElement | null)[]>([]);
-  const send = async () => { setErr(''); setBusy(true); try { const r = await api(`/guest/table/${qr}/start`, { body: { phone: p.replace(/\s/g, '') }, token: null }); onSent(p.replace(/\s/g, ''), r.devCode); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
-  const verify = async (c: string) => { setErr(''); setBusy(true); try { onVerified(await api(`/guest/table/${qr}/verify`, { body: { phone, code: c }, token: null })); } catch (e) { setErr((e as Error).message); setCode(['', '', '', '', '', '']); refs.current[0]?.focus(); } finally { setBusy(false); } };
+  const send = async () => { setErr(''); setBusy(true); try { const r = await start.mutateAsync(p); onSent(p.replace(/\s/g, ''), r.devCode); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
+  const verify = async (c: string) => { setErr(''); setBusy(true); try { onVerified(await check.mutateAsync({ phone, code: c })); } catch (e) { setErr((e as Error).message); setCode(['', '', '', '', '', '']); refs.current[0]?.focus(); } finally { setBusy(false); } };
   if (step === 'signin') return (
     <div className="max-w-120 my-0 mx-auto min-h-screen pt-4 px-5 pb-30 flex flex-col gap-4.5">
       <div className="flex items-center gap-2.5 min-h-12"><span className="font-brand font-bold flex-1 min-w-0 in-[.top]:text-[22px] text-[20px]!">{restaurant.name}</span><span className="text-muted font-semibold">Table {table.code}</span></div>
@@ -195,8 +196,8 @@ function PlaceOrder({ head, cart, setCart, total, onPlace }: any) {
 }
 
 function TrackRow({ i, token }: { i: any; token: string }) {
-  const qc = useQueryClient(); const toast = useToast();
-  const m = useMutation({ mutationFn: (fn: () => Promise<any>) => fn(), onSuccess: () => qc.invalidateQueries(), onError: (e) => toast((e as Error).message) });
+  const toast = useToast(); const guest = useGuestActions(token);
+  const onError = (e: Error) => toast(e.message);
   const waiting = i.status === 'waiting';
   return (
     <div className="flex items-center gap-3.5 py-3.5 px-0 border-b border-b-line stagger last:border-b-0" style={{ opacity: i.status === 'cancelled' ? 0.45 : 1 }}>
@@ -204,8 +205,8 @@ function TrackRow({ i, token }: { i: any; token: string }) {
         <div className="font-semibold" style={{ textDecoration: i.status === 'cancelled' ? 'line-through' : undefined }}>{i.qty} × {i.name}</div>
         <div className="text-[12.5px] flex items-center gap-1.5" style={{ color: STATUS_COLOR[i.status] }}><StatusDot color={STATUS_COLOR[i.status]} ready={i.status === 'ready'} />{ITEM_LABEL[i.status as ItemStatus]}{i.guestNo ? <span className="text-dim"> · Guest {i.guestNo}</span> : null}</div>
       </div>
-      {waiting && <Stepper value={i.qty} min={1} max={20} onChange={(v) => m.mutate(() => api(`/guest/me/items/${i.id}`, { method: 'PATCH', body: { qty: v }, token }))} />}
-      {waiting && <button className="border-0 bg-transparent p-0 font-semibold text-[13.5px] [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] text-red in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)]" onClick={() => m.mutate(() => api(`/guest/me/items/${i.id}`, { method: 'DELETE', token }))}>Cancel</button>}
+      {waiting && <Stepper value={i.qty} min={1} max={20} onChange={(v) => guest.changeItem.mutate({ id: i.id, qty: v }, { onError })} />}
+      {waiting && <button className="border-0 bg-transparent p-0 font-semibold text-[13.5px] [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] text-red in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)]" onClick={() => guest.cancelItem.mutate(i.id, { onError })}>Cancel</button>}
     </div>
   );
 }

@@ -10,10 +10,13 @@
     "db:seed": "pnpm --filter @dineos/api db:seed",
     "db:tenants": "pnpm --filter @dineos/api db:tenants",
     "db:reset": "pnpm --filter @dineos/api db:reset",
-    "platform:admin": "pnpm --filter @dineos/api platform:admin"
+    "platform:admin": "pnpm --filter @dineos/api platform:admin",
+    "lint": "eslint apps/web/src packages/core/src"
   },
   "devDependencies": {
+    "eslint": "^9.39.5",
     "turbo": "^2.3.3",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.74.0"
   }
 }

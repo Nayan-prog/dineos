@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
-import { ITEM_LABEL, rupees, type ItemStatus } from '@dineos/shared';
-import { api, session } from '../../api';
-import { since, useNotifications } from '../../notify';
+import { ITEM_LABEL, type ItemStatus } from '@dineos/shared';
+import {
+  areaTableStats, billsToday, canOrderFromTable, canRenewQr, clamp, countOrderItems, dishesInProgress, filterOrderItems, filterStaff, isAdminView, maxDayRevenue, mins, money as rupees,
+  notificationTarget, profileStats, shiftName, managerShiftProgress, since, staffOnDuty, staffPlace, staffStatus, staffToday, suggestTableCode, tablePreview, tableRange, tableStateOf,
+  useAreas, useBreak, useDashboard, useLogout, useMe as useMeQuery, useNotifications, useTableDetail, useTableMutations, useTables, type StaffFilter,
+} from '@dineos/core';
 import { Icon, Loading, StatusDot, useIsMobile, useMe, useToast } from '../../ui';
 
 /** Phone layouts for the manager / owner / admin pages. They mirror apps/mobile/app/manager/* and the MW-*.dc.html designs.
@@ -45,8 +47,6 @@ const veg = (v: boolean) => <span className="w-2.5 h-2.5 rounded-[2px] flex-none
 const MStep = ({ value, onMinus, onPlus, label }: { value: string; onMinus: () => void; onPlus: () => void; label: string }) => (
   <span className="inline-flex items-center gap-0.5 [&_button]:w-8 [&_button]:h-8 [&_button]:rounded-[16px] [&_button]:border [&_button]:border-edge [&_button]:bg-transparent [&_button]:text-[16px] [&_span]:min-w-10 [&_span]:text-center [&_span]:font-bold [&_button]:[transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_button:active]:[transform:scale(.98)] stepper"><button type="button" aria-label={`Less ${label}`} onClick={onMinus}>−</button><span>{value}</span><button type="button" aria-label={`More ${label}`} onClick={onPlus}>+</button></span>
 );
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-const mins = (d: string | null) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)) : 0);
 
 /** Table state colours as in the app: [label, text, dot] */
 export const MTSTATE: Record<string, [string, string, string]> = {
@@ -67,7 +67,7 @@ export function DashboardM({ d, tasks, days, setDays }: { d: any; tasks: any[]; 
   const [allChefs, setAllChefs] = useState(false);
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
   const weekday = new Date().toLocaleDateString('en-IN', { weekday: 'short' });
-  const head = <div className="text-muted text-[13px]">{today}{me.role === 'admin' ? ' · Admin view' : ''}</div>;
+  const head = <div className="text-muted text-[13px]">{today}{isAdminView(me.role) ? ' · Admin view' : ''}</div>;
   const tabs = <UTabs items={[['overview', 'Overview'], ['queues', 'Station queues']]} value={section} onChange={setSection} />;
   if (section === 'queues') return <>{head}{tabs}<StationQueuesM stations={d.stations ?? []} /></>;
 
@@ -186,11 +186,11 @@ export function StationQueuesM({ stations }: { stations: any[] }) {
 // ---------- Orders (MW-Orders) ----------
 export function OrdersM({ data, tab, setTab, q, setQ, cancel, tabs }: { data: any[]; tab: string; setTab: (k: any) => void; q: string; setQ: (v: string) => void; cancel: (id: number) => void; tabs: [string, string][] }) {
   const nav = useNavigate();
-  const list = data.filter((x) => (tab === 'all' || x.status === tab) && (!q || `${x.table} ${x.name} ${x.station}`.toLowerCase().includes(q.toLowerCase())));
-  const count = (k: string) => (k === 'all' ? data.length : data.filter((x) => x.status === k).length);
+  const list = filterOrderItems(data, tab, q);
+  const count = (k: string) => countOrderItems(data, k);
   return (
     <>
-      <MHead title="Orders" sub={`${data.filter((x) => x.status === 'waiting' || x.status === 'cooking').length} dishes in progress`} />
+      <MHead title="Orders" sub={`${dishesInProgress(data)} dishes in progress`} />
       <input className="w-full h-11.5 py-0 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue" placeholder="Search table or dish" value={q} onChange={(e) => setQ(e.target.value)} />
       <Chips items={tabs.map(([k, l]) => [k, `${l} ${count(k)}`] as [string, string])} value={tab} onChange={setTab} />
       <div>
@@ -252,10 +252,7 @@ export function TablesM({ data, areas, area, setArea }: { data: any; areas: any[
   const nav = useNavigate();
   const sum = data.summary;
   const current = area === 'all' ? areas[0]?.id : area;
-  const list: any[] = data.tables.filter((x: any) => x.areaId === current);
-  const busy = list.filter((x) => x.state !== 'free').length;
-  const guests = list.reduce((a, x) => a + x.guests, 0);
-  const seats = list.reduce((a, x) => a + x.seats, 0);
+  const { list, busy, guests, seats } = areaTableStats(data.tables, current);
   const bar = (pct: number) => <div className="flex rounded-[3px] overflow-hidden bg-chip2 h-0.75 mt-1.5"><div className="bg-blue2" style={{ width: `${Math.min(100, pct)}%` }} /></div>;
   return (
     <>
@@ -299,12 +296,10 @@ export function TableDetailM({ data, onBill, onNewQr }: { data: any; onBill: () 
   const me = useMe();
   const share = useShare();
   const { table, session: sess, items, totals } = data;
-  const live = items.filter((i: any) => i.status !== 'cancelled');
-  const served = live.filter((i: any) => i.status === 'served').length;
-  const state = !sess ? 'free' : sess.status === 'billing' ? 'billing' : !live.length ? 'seated' : live.some((i: any) => i.status === 'ready') ? 'ready' : live.some((i: any) => i.status === 'waiting' || i.status === 'cooking') ? 'eating' : 'served';
+  const { live, served, state } = tableStateOf(sess, items);
   const [label, textColor] = MTSTATE[state];
   const seated = sess ? mins(sess.openedAt) : 0;
-  const canOrder = me.role !== 'admin';
+  const canOrder = canOrderFromTable(me.role);
   const money = totals && 'total' in totals;
   const turns = data.today;
   const kpis: [string, string, string][] = [
@@ -321,7 +316,7 @@ export function TableDetailM({ data, onBill, onNewQr }: { data: any; onBill: () 
           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
             <button className="h-8.5 py-0 px-3 border-0 rounded-[17px] bg-chip2 text-fg font-semibold text-[12.5px] inline-flex items-center in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip" onClick={() => share(table)}>Share</button>
             <button className="h-8.5 py-0 px-3 border-0 rounded-[17px] bg-chip2 text-fg font-semibold text-[12.5px] inline-flex items-center in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip" onClick={() => window.print()}>Print</button>
-            {me.role !== 'waiter' && <button className="h-8.5 py-0 px-3 border-0 rounded-[17px] bg-chip2 font-semibold text-[12.5px] inline-flex items-center in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip text-amber" onClick={onNewQr}>New QR</button>}
+            {canRenewQr(me.role) && <button className="h-8.5 py-0 px-3 border-0 rounded-[17px] bg-chip2 font-semibold text-[12.5px] inline-flex items-center in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip text-amber" onClick={onNewQr}>New QR</button>}
           </div>
         </div>
       </div>
@@ -353,9 +348,10 @@ export function TableDetailM({ data, onBill, onNewQr }: { data: any; onBill: () 
 
 // ---------- Add table (MW-AddTable) and Table added (MW-TableAdded) ----------
 export function AddTableM() {
-  const qc = useQueryClient(); const nav = useNavigate(); const toast = useToast();
-  const areas = useQuery({ queryKey: ['areas'], queryFn: () => api('/floor/areas') });
-  const tables = useQuery({ queryKey: ['tables'], queryFn: () => api('/floor/tables') });
+  const nav = useNavigate(); const toast = useToast();
+  const areas = useAreas();
+  const tables = useTables();
+  const { create } = useTableMutations();
   const [areaId, setAreaId] = useState<number | null>(null);
   const [code, setCode] = useState(''); const [touched, setTouched] = useState(false);
   const [seats, setSeats] = useState(4);
@@ -367,31 +363,24 @@ export function AddTableM() {
   useEffect(() => {
     if (touched || !tables.data || area == null) return;
     const here: string[] = tables.data.tables.filter((x: any) => x.areaId === area).map((x: any) => x.code);
-    const last = here[here.length - 1] ?? 'T';
-    const prefix = (last.match(/^[A-Za-z]+/) ?? ['T'])[0];
-    const max = Math.max(0, ...here.filter((c) => c.startsWith(prefix)).map((c) => parseInt(c.slice(prefix.length), 10) || 0));
-    setCode(`${prefix}${max + 1}`);
+    setCode(suggestTableCode(here));
   }, [area, tables.data, touched]);
-  const save = useMutation({
-    mutationFn: () => api('/floor/tables', { body: { areaId: area, code: code.trim().toUpperCase(), seats, shape } }),
-    onSuccess: (t: any) => { qc.invalidateQueries(); nav({ to: '/tables/added/$id', params: { id: String(t.id) }, replace: true }); },
-    onError: (e) => toast((e as Error).message),
-  });
-  const addArea = useMutation({
-    mutationFn: () => api('/floor/areas', { body: { name: (newArea ?? '').trim() } }),
-    onSuccess: (a: any) => { qc.invalidateQueries({ queryKey: ['areas'] }); setAreaId(a.id); setNewArea(null); setTouched(false); },
-    onError: (e) => toast((e as Error).message),
-  });
+  const save = {
+    isPending: create.isPending,
+    mutate: () => create.mutate({ areaId: area, code: code.trim().toUpperCase(), seats, shape }, {
+      onSuccess: (t: any) => { nav({ to: '/tables/added/$id', params: { id: String(t.id) }, replace: true }); },
+      onError: (e) => toast((e as Error).message),
+    }),
+  };
+  const addArea = {
+    isPending: areas.add.isPending,
+    mutate: () => areas.add.mutate((newArea ?? '').trim(), {
+      onSuccess: (a: any) => { setAreaId(a.id); setNewArea(null); setTouched(false); },
+      onError: (e) => toast((e as Error).message),
+    }),
+  };
   // preview geometry: offsets from the centre of a 176px high box
-  const [tw, th, tr] = shape === 'round' ? [96, 96, 48] : shape === 'long' ? [Math.max(120, Math.ceil(seats / 2) * 34), 64, 14] : [seats > 4 ? 110 : 84, 84, 14];
-  const chairs: { x: number; y: number }[] = [];
-  if (shape === 'round') {
-    for (let i = 0; i < seats; i++) { const a = (i / seats) * Math.PI * 2 - Math.PI / 2; chairs.push({ x: Math.cos(a) * 64 - 11, y: Math.sin(a) * 64 - 11 }); }
-  } else {
-    const top = Math.ceil(seats / 2), bottom = seats - top;
-    const row = (n: number, y: number) => { for (let i = 0; i < n; i++) chairs.push({ x: -tw / 2 + ((i + 0.5) * tw) / n - 11, y }); };
-    row(top, -th / 2 - 28); row(bottom, th / 2 + 6);
-  }
+  const { tw, th, tr, chairs } = tablePreview(shape, seats);
   return (
     <>
       <MHead title="Add table" sub="Spice Garden" />
@@ -430,7 +419,7 @@ export function AddTableM() {
 export function TableAddedM({ id }: { id: string }) {
   const nav = useNavigate();
   const share = useShare();
-  const q = useQuery({ queryKey: ['table', id], queryFn: () => api(`/floor/tables/${id}`) });
+  const q = useTableDetail(id);
   if (!q.data) return <Loading />;
   const t = q.data.table;
   const shape = t.shape[0].toUpperCase() + t.shape.slice(1);
@@ -459,8 +448,7 @@ export function TableAddedM({ id }: { id: string }) {
 export function BillingM({ tables, bills }: { tables: any[]; bills: any[] }) {
   const nav = useNavigate();
   const open = tables.filter((t) => t.state !== 'free');
-  const today = bills.filter((b) => new Date(b.paidAt).toDateString() === new Date().toDateString());
-  const sum = (m?: string) => today.filter((b) => !m || b.method === m).reduce((a, b) => a + b.total, 0);
+  const { today, sum } = billsToday(bills);
   const kpis: [string, number][] = [['Collected today', sum()], ['UPI', sum('upi')], ['Card', sum('card')], ['Cash', sum('cash')]];
   return (
     <>
@@ -520,17 +508,15 @@ export function MenuM({ cats, dishes, cat, setCat, stationName, canAdd, onAdd, o
 
 // ---------- Team (MW-Mgr-Staff) ----------
 const ROLE_LABEL: Record<string, string> = { owner: 'Owner', manager: 'Manager', admin: 'Admin', waiter: 'Waiter', chef: 'Chef' };
-const MGR = ['owner', 'manager', 'admin'];
 export function StaffM({ data, onAdd }: { data: any; onAdd: () => void }) {
-  const [role, setRole] = useState<'all' | 'waiter' | 'chef' | 'mgr'>('all');
+  const [role, setRole] = useState<StaffFilter>('all');
   const all: any[] = data.staff;
-  const onDuty = all.filter((p) => p.onDuty && !p.onBreak).length;
-  const hour = new Date().getHours();
-  const shift = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
-  const list = all.filter((p) => role === 'all' || (role === 'mgr' ? MGR.includes(p.role) : p.role === role));
-  const where = (p: any) => p.role === 'chef' ? data.stations.find((x: any) => x.id === p.stationId)?.name ?? 'No station' : p.role === 'waiter' ? data.areas.find((x: any) => x.id === p.areaId)?.name ?? 'No area' : 'Management';
-  const status = (p: any): [string, string] => p.onBreak ? ['On break', 'var(--color-amber)'] : p.onDuty ? ['On duty', 'var(--color-green)'] : ['Off', '#6f6f78'];
-  const today = (p: any) => p.role === 'waiter' ? `${p.ordersToday} orders` : p.role === 'chef' ? `${p.doneToday} items` : '—';
+  const onDuty = staffOnDuty(all);
+  const shift = shiftName(new Date().getHours());
+  const list = filterStaff(all, role);
+  const where = (p: any) => staffPlace(p, data.stations, data.areas);
+  const status = staffStatus;
+  const today = staffToday;
   return (
     <>
       <MHead title="Team" sub={`${onDuty} of ${all.length} on duty · ${shift} shift`} right={<MAction label="Add staff" onClick={onAdd} />} />
@@ -550,15 +536,7 @@ export function StaffM({ data, onAdd }: { data: any; onAdd: () => void }) {
 }
 
 // ---------- Shifts & Sections (MW-Shifts) ----------
-function range(codes: string[]) {
-  if (!codes.length) return 'No tables';
-  const m = codes.map((c) => c.match(/^([A-Za-z]*)(\d+)$/));
-  if (codes.length > 1 && m.every(Boolean) && m.every((x) => x![1] === m[0]![1])) {
-    const n = m.map((x) => Number(x![2])).sort((a, b) => a - b);
-    if (n.every((v, i) => i === 0 || v === n[i - 1] + 1)) return `${m[0]![1]}${n[0]} to ${m[0]![1]}${n[n.length - 1]}`;
-  }
-  return codes.join(', ');
-}
+const range = tableRange;
 export function ShiftsM({ data, waiting, patch, rules, saveRules, onSections }: { data: any; waiting: (stationId: number) => number; patch: (id: number, body: object) => void; rules: { areaSecs: number; managerSecs: number }; saveRules: (r: { areaSecs: number; managerSecs: number }) => void; onSections: (w: any) => void }) {
   const [tab, setTab] = useState<'kitchen' | 'floor'>('kitchen');
   const chefs = data.staff.filter((p: any) => p.role === 'chef');
@@ -613,7 +591,7 @@ export function ShiftsM({ data, waiting, patch, rules, saveRules, onSections }: 
 
 // ---------- Analytics (MW-Analytics) ----------
 export function AnalyticsM({ data }: { data: any }) {
-  const max = Math.max(1, ...data.days.map((d: any) => d.revenue));
+  const max = maxDayRevenue(data.days);
   return (
     <>
       <MHead title="Analytics" sub="Last 7 days" />
@@ -672,7 +650,7 @@ export function NotificationsPage() {
         <div>
           {list.length === 0 && <Empty>Nothing here</Empty>}
           {list.map((n) => (
-            <button key={n.id} className="stagger flex min-h-12 border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 w-full items-start py-3 px-0 gap-3" onClick={() => n.tableId && me.role !== 'chef' && nav({ to: me.role === 'waiter' ? '/w/table/$id' : '/tables/$id', params: { id: String(n.tableId) } })}>
+            <button key={n.id} className="stagger flex min-h-12 border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 w-full items-start py-3 px-0 gap-3" onClick={() => { const t = notificationTarget(me.role, n.tableId); if (t) nav({ to: t.to, params: { id: t.id } }); }}>
               <span className="w-10 h-10 rounded-[20px] bg-chip flex items-center justify-center flex-none font-bold text-[12.5px]" style={{ color: n.color }}>{n.tag}</span>
               <span className="flex-1 min-w-0 text-left"><span className="block" style={{ fontWeight: n.unread ? 600 : 500 }}>{n.title}</span><span className="text-dim text-[12.5px]">{n.sub}</span></span>
               <span className="flex flex-col items-end gap-1.5"><span className="text-dim text-[12.5px]">{since(n.at)}</span><span className="w-2 h-2 rounded-[4px] inline-block flex-none [transition:background-color_var(--t-base)_var(--ease)]" style={{ background: n.unread ? 'var(--color-blue2)' : 'transparent' }} /></span>
@@ -685,22 +663,19 @@ export function NotificationsPage() {
 }
 
 // ---------- Profile (MW-Profile) ----------
-const START = 18 * 60, END = 23 * 60 + 30; // tonight's shift window shown in the design
 export function ProfilePage() {
   const me = useMe();
   const nav = useNavigate();
-  const qc = useQueryClient();
-  const meQ = useQuery({ queryKey: ['me'], queryFn: () => api('/auth/me') });
-  const d = useQuery({ queryKey: ['dashboard', 1], queryFn: () => api('/manage/dashboard?days=1') });
+  const meQ = useMeQuery();
+  const d = useDashboard(1);
   const { unread } = useNotifications();
-  const brk = useMutation({ mutationFn: (onBreak: boolean) => api(`/team/staff/${me.id}`, { method: 'PATCH', body: { onBreak } }), onSuccess: () => qc.invalidateQueries() });
-  const logout = async () => { await api('/auth/logout', { body: {} }).catch(() => {}); session.clear(); nav({ to: '/login' }); };
+  const brk = useBreak();
+  const out = useLogout();
+  const logout = async () => { await out.mutateAsync(); nav({ to: '/login' }); };
   if (!meQ.data) return <><MHead title="Profile" /><Loading /></>;
   const onBreak = meQ.data.staff.onBreak ?? false;
-  const now = new Date(); const m = now.getHours() * 60 + now.getMinutes();
-  const pct = clamp(((m - START) / (END - START)) * 100, 0, 100);
-  const k = d.data?.kpis;
-  const stats: [string, string][] = [['Orders today', String(k?.orders ?? '–')], ['Tables in use', k ? `${k.occupied}/${k.tables}` : '–'], ['Avg prep', k ? `${k.avgPrepMinutes}m` : '–']];
+  const pct = managerShiftProgress();
+  const stats = profileStats(d.data?.kpis);
   return (
     <>
       <MHead title="Profile" />
@@ -714,7 +689,7 @@ export function ProfilePage() {
           <b className="text-[12.5px]" style={{ color: onBreak ? 'var(--color-amber)' : 'var(--color-green)' }}>{onBreak ? 'Break' : 'On duty'}</b>
         </div>
         <div className="flex rounded-[3px] overflow-hidden bg-chip2 h-1"><div className="bg-blue2" style={{ width: `${pct}%` }} /></div>
-        <button className="border-0 rounded-[25px] flex items-center justify-center font-semibold text-[14px] text-fg bg-chip2 flex-none w-full active:[transform:scale(.98)] in-[.m-app]:min-h-11 h-10.5" onClick={() => brk.mutate(!onBreak)}>{onBreak ? 'End break' : 'Take a break'}</button>
+        <button className="border-0 rounded-[25px] flex items-center justify-center font-semibold text-[14px] text-fg bg-chip2 flex-none w-full active:[transform:scale(.98)] in-[.m-app]:min-h-11 h-10.5" onClick={() => brk.set(!onBreak)}>{onBreak ? 'End break' : 'Take a break'}</button>
       </div>
       <div className="bg-card rounded-[18px] py-3.5 px-1 flex">
         {stats.map(([l, v]) => <div key={l} className="flex-1 text-center"><div className="font-bold text-[20px]">{v}</div><div className="text-dim text-[12.5px]">{l}</div></div>)}

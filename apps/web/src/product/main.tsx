@@ -1,5 +1,7 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createCore, CoreProvider } from '@dineos/core';
+import { coreOptions } from '../adapters';
 import { Home } from './Home';
 import { Apply } from './Apply';
 import { Find } from './Find';
@@ -30,4 +32,6 @@ function Site() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><Site /></StrictMode>);
+// the product site has no sign-in, but it uses the same core for its calls (address check, apply, find)
+const core = createCore(coreOptions);
+createRoot(document.getElementById('root')!).render(<StrictMode><CoreProvider core={core}><Site /></CoreProvider></StrictMode>);

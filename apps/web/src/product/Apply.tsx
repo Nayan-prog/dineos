@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { usePublicSite } from '@dineos/core';
 import { A } from './main';
 
 const input = 'w-full h-11.5 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue';
@@ -15,6 +15,7 @@ export function Apply() {
   const [check, setCheck] = useState<Check>({ state: 'idle', text: '' });
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
   const seq = useRef(0);
+  const site = usePublicSite();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value, ...(k === 'restaurantName' && !slugEdited ? { wantedSlug: slugify(e.target.value) } : {}) }));
 
   // live check of the wanted address, 350 ms after the last keystroke
@@ -25,7 +26,7 @@ export function Apply() {
     const mine = ++seq.current;
     const t = setTimeout(async () => {
       try {
-        const r = await api<{ available: boolean; reason: string | null; url?: string }>(`/public/slug-available?slug=${encodeURIComponent(slug)}`, { token: null });
+        const r = await site.checkSlug(slug);
         if (mine !== seq.current) return;
         setCheck(r.available ? { state: 'ok', text: `${new URL(r.url!).host} is available` } : { state: 'bad', text: REASON[r.reason ?? 'invalid'] });
       } catch (x) { if (mine === seq.current) setCheck({ state: 'bad', text: (x as Error).message }); }
@@ -37,7 +38,7 @@ export function Apply() {
     e.preventDefault(); setErr('');
     if (check.state === 'bad') { setErr('Choose another address.'); return; }
     setBusy(true);
-    try { await api('/public/tenant-requests', { body: { ...f, wantedSlug: f.wantedSlug.trim().toLowerCase() }, token: null }); setDone(true); }
+    try { await site.apply.mutateAsync({ ...f, wantedSlug: f.wantedSlug.trim().toLowerCase() }); setDone(true); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
 

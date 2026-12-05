@@ -1,6 +1,7 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { TASK_LABEL, type TaskKind } from '@dineos/shared';
-import { api } from './api';
+import { useCore } from '../provider';
+import { qk } from '../keys';
 
 export type Notice = { id: string; cat: 'Orders' | 'Kitchen' | 'Alerts'; tag: string; color: string; title: string; sub: string; at: number; tableId?: number; unread: boolean };
 
@@ -19,20 +20,12 @@ const KIND: Record<string, { cat: Notice['cat']; tag: string; color: string }> =
 };
 const TASK_COLOR: Record<TaskKind, string> = { food_ready: '#5eb88a', call: '#7db0f9', bill: '#c9b29b' };
 
-/** Short relative time: Now, 2m, 1h, 3d (same as the app) */
-export function since(ms: number) {
-  const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
-  return m < 1 ? 'Now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
-}
-
-const readStored = () => { try { return Number(localStorage.getItem(READ_KEY) ?? 0) || 0; } catch { return 0; } };
-
-/** Open service alerts plus the activity log, newest first. "Mark all read" is remembered in this browser. */
+/** Open service alerts plus the activity log, newest first. "Mark all read" is remembered on this device. */
 export function useNotifications(enabled = true) {
-  const qc = useQueryClient();
-  const tasks = useQuery({ queryKey: ['tasks'], queryFn: () => api('/team/tasks'), enabled });
-  const activity = useQuery({ queryKey: ['activity'], queryFn: () => api('/team/activity'), enabled });
-  const read = useQuery({ queryKey: ['notif-read'], queryFn: async () => readStored(), staleTime: Infinity });
+  const { api, kv, queryClient: qc } = useCore();
+  const tasks = useQuery({ queryKey: qk.tasks(), queryFn: () => api('/team/tasks'), enabled });
+  const activity = useQuery({ queryKey: qk.activity(), queryFn: () => api('/team/activity'), enabled });
+  const read = useQuery({ queryKey: qk.notifRead(), queryFn: async () => Number(kv.get(READ_KEY) ?? 0) || 0, staleTime: Infinity });
   const lastRead = read.data ?? 0;
   const fromTasks: Notice[] = (tasks.data?.tasks ?? []).filter((t: any) => t.status === 'open').map((t: any) => ({
     id: 't' + t.id, cat: 'Orders', tag: t.table, color: TASK_COLOR[t.kind as TaskKind] ?? '#a1a1a8', title: `${t.table} · ${TASK_LABEL[t.kind as TaskKind] ?? t.kind}`,
@@ -46,6 +39,6 @@ export function useNotifications(enabled = true) {
   });
   const items = [...fromTasks, ...fromLog].sort((a, b) => b.at - a.at);
   const unread = items.filter((n) => n.unread).length;
-  const markAll = () => { const now = Date.now(); try { localStorage.setItem(READ_KEY, String(now)); } catch { /* private mode */ } qc.setQueryData(['notif-read'], now); };
+  const markAll = () => { const now = Date.now(); kv.set(READ_KEY, String(now)); qc.setQueryData(qk.notifRead(), now); };
   return { items, unread, markAll, loading: enabled && !tasks.data && !activity.data };
 }

@@ -81,6 +81,10 @@ pnpm typecheck
 pnpm db:reset                         # wipe and reseed
 ```
 
+## Where the logic lives
+
+`packages/core` (`@dineos/core`) holds all the logic that is not drawing: the API client, live updates, query keys, one hook per job (`useKitchenQueue`, `useClaimItems`, `useTables`, `usePayBill`...), permissions (`can`, `canSeeMoney`), formatting and the pure helpers the screens use. The web pages only draw and call these hooks; `pnpm lint` fails if a page imports the API client, calls `fetch` or uses `useQuery` directly. Core has no browser or React Native code, so the staff app can use it later. Web creates it once in `apps/web/src/app.tsx` with its own storage adapter (`apps/web/src/adapters.ts`).
+
 ## How the important rules work
 
 - **Roles.** Owner and Manager see everything. Admin runs operations but the API strips every money field (`stripMoney` in `packages/shared`). Waiters only see and work their own tables. Chefs only see their station.

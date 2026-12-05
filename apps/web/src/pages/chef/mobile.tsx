@@ -1,67 +1,23 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, session } from '../../api';
-import { useNotifications } from '../../notify';
-import { Icon, Loading, useChef, useToast } from '../../ui';
+import { chefCanStart, chefDishesPerHour, chefDishNote, chefDoneStats, chefHourLabel, chefShiftProgress, chefStopNotice, chefTableBatches, chefTicketSummary, chefTickets, chefWaitingFlag, mins, useChef, useChefActivity, useClaimItems, useDoneToday, useLogout, useMarkReady, useNotifications, useStock, useStockToggle, type ChefTicket } from '@dineos/core';
+import { Icon, Loading, useToast } from '../../ui';
 import { MHead, MSec } from '../manager/mobile';
 
 /** Phone layouts for the chef pages. They mirror apps/mobile/app/chef/* and the MW-Chef*.dc.html designs. */
 
-// ---------- shared helpers (same as apps/mobile/lib/chef-ui.tsx) ----------
-type Ticket = { tableId: number; table: string; orderId: number; waiter: string | null; area: string; guests: number; items: any[]; oldest: string; target: number };
-/** A ticket = every dish of one table in the same state. */
-function tickets(items: any[]): Ticket[] {
-  const by = new Map<number, Ticket>();
-  for (const i of items) {
-    const t = by.get(i.tableId);
-    if (!t) by.set(i.tableId, { tableId: i.tableId, table: i.table, orderId: i.orderId, waiter: i.waiter, area: i.area, guests: i.guests, items: [i], oldest: i.createdAt, target: i.prepMinutes });
-    else { t.items.push(i); if (new Date(i.createdAt) < new Date(t.oldest)) t.oldest = i.createdAt; t.target = Math.max(t.target, i.prepMinutes); }
-  }
-  return [...by.values()];
-}
-const minsSince = (d: string | null) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)) : 0);
+type Ticket = ChefTicket;
+const minsSince = (d: string | null) => mins(d);
+const noteOf = chefDishNote;
 const pad = (n: number) => String(n).padStart(2, '0');
-const noteOf = (i: any) => [i.spice, ...(i.options ?? []), i.note].filter(Boolean).join(' · ');
 const Empty = ({ children, center }: { children: React.ReactNode; center?: boolean }) => <div className="text-dim" style={{ padding: center ? '24px 0' : '4px 0', textAlign: center ? 'center' : undefined }}>{children}</div>;
-
-function doneStats(rows: any[]) {
-  const prep = (r: any) => (r.claimedAt && r.readyAt ? Math.max(0, Math.round((new Date(r.readyAt).getTime() - new Date(r.claimedAt).getTime()) / 60000)) : 0);
-  const made = rows.reduce((a, r) => a + r.qty, 0);
-  const avg = rows.length ? Math.round(rows.reduce((a, r) => a + prep(r), 0) / rows.length) : 0;
-  const onTime = rows.length ? Math.round((rows.filter((r) => prep(r) <= r.prepMinutes).length / rows.length) * 100) : 0;
-  return { made, avg, onTime, prep };
-}
 
 /** Start / Ready that update the queue on screen straight away (rolled back if the server refuses). */
 function useQueueActions() {
-  const qc = useQueryClient(); const toast = useToast();
-  const me = session.get()!.staff;
-  const opt = (update: (old: any, ids: number[]) => any) => ({
-    onMutate: async (ids: number[]) => {
-      await qc.cancelQueries({ queryKey: ['queue'] });
-      const prev = qc.getQueryData(['queue']);
-      if (prev) qc.setQueryData(['queue'], update(prev, ids));
-      return { prev };
-    },
-    onError: (e: Error, _ids: number[], ctx: any) => { if (ctx?.prev) qc.setQueryData(['queue'], ctx.prev); toast(e.message); },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['queue'] }),
-  });
-  const claim = useMutation({
-    mutationFn: (ids: number[]) => api('/kitchen/claim', { body: { ids: ids.slice(0, 10) } }),
-    ...opt((old, ids) => {
-      const moved = old.waiting.filter((i: any) => ids.includes(i.id)).map((i: any) => ({ ...i, status: 'cooking', claimedBy: me.id, claimedAt: new Date().toISOString(), chef: me.name }));
-      return { ...old, waiting: old.waiting.filter((i: any) => !ids.includes(i.id)), cooking: [...old.cooking, ...moved] };
-    }),
-  });
-  const ready = useMutation({
-    mutationFn: (ids: number[]) => Promise.all(ids.map((id) => api(`/kitchen/items/${id}/ready`, { body: {} }))),
-    ...opt((old, ids) => {
-      const moved = old.cooking.filter((i: any) => ids.includes(i.id)).map((i: any) => ({ ...i, status: 'ready', readyAt: new Date().toISOString() }));
-      return { ...old, cooking: old.cooking.filter((i: any) => !ids.includes(i.id)), ready: [...old.ready, ...moved] };
-    }),
-  });
-  return { claim: (ids: number[]) => claim.mutate(ids), ready: (ids: number[]) => ready.mutate(ids) };
+  const toast = useToast();
+  const claim = useClaimItems(); const ready = useMarkReady();
+  const onError = { onError: (e: Error) => toast(e.message) };
+  return { claim: (ids: number[]) => claim.mutate(ids, onError), ready: (ids: number[]) => ready.mutate(ids, onError) };
 }
 
 // ---------- Home (MW-Chef) ----------
@@ -75,17 +31,17 @@ export function ChefHomeM() {
   const c = useChef();
   const [tab, setTab] = useState<Tab>('queue');
   const [, rerender] = useState(0);
-  const done = useQuery({ queryKey: ['done'], queryFn: () => api('/kitchen/done') });
-  const activity = useQuery({ queryKey: ['activity'], queryFn: () => api('/team/activity') });
+  const done = useDoneToday();
+  const activity = useChefActivity();
   const qa = useQueueActions();
   const d = c.d;
   if (!d) return <Loading />;
   const mineCooking = d.cooking.filter((i: any) => i.claimedBy === c.me.id);
-  const list = { queue: tickets(d.waiting), cooking: tickets(mineCooking), ready: tickets(d.ready), done: [] as Ticket[] }[tab];
-  const st = doneStats(done.data ?? []);
-  const counts: Record<Tab, number> = { queue: tickets(d.waiting).length, cooking: tickets(mineCooking).length, ready: tickets(d.ready).length, done: st.made };
+  const list = { queue: chefTickets(d.waiting), cooking: chefTickets(mineCooking), ready: chefTickets(d.ready), done: [] as Ticket[] }[tab];
+  const st = chefDoneStats(done.data ?? []);
+  const counts: Record<Tab, number> = { queue: chefTickets(d.waiting).length, cooking: chefTickets(mineCooking).length, ready: chefTickets(d.ready).length, done: st.made };
   const mates = d.chefs.filter((x: any) => x.id !== c.me.id).map((x: any) => x.name.split(' ')[0]);
-  const stop = (activity.data ?? []).find((a: any) => a.kind === 'void' && a.id > ackedStop && Date.now() - new Date(a.createdAt).getTime() < 10 * 60000);
+  const stop = chefStopNotice(activity.data, ackedStop);
   return (
     <>
       <button className="flex items-center gap-2.5 w-full border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 min-h-11" onClick={() => nav({ to: '/c/station' })}>
@@ -119,7 +75,7 @@ export function ChefHomeM() {
         {list.map((k) => {
           const age = minsSince(k.oldest); const late = tab !== 'ready' && age > k.target;
           const time = tab === 'ready' ? `Ready ${minsSince(k.items[0].readyAt)}m ago` : age === 0 ? 'Just now' : `${age} min${late ? ' · late' : ''}`;
-          const blocked = c.onBreak || c.mine + k.items.length > c.limit;
+          const blocked = !chefCanStart(c.onBreak, c.mine, k.items.length, c.limit);
           return (
             <div key={`${tab}-${k.tableId}`} className={(late) ? "bg-card rounded-[16px] p-3.5 border [animation:rise_var(--t-base)_var(--ease)_backwards] border-[rgba(245,180,84,.45)]" : "bg-card rounded-[16px] p-3.5 border border-transparent [animation:rise_var(--t-base)_var(--ease)_backwards]"}>
               <button className="flex items-center border-0 bg-transparent p-0 text-fg text-left in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] w-full! gap-2.5 min-h-11" onClick={() => nav({ to: '/c/ticket/$table', params: { table: String(k.tableId) } })}>
@@ -155,10 +111,8 @@ export function StationQueuePage() {
   const d = c.d;
   if (!d) return <><MHead title="Station queue" /><Loading /></>;
   const waiting: any[] = d.waiting;
-  const flag = (i: any): [string, string] => i.remake ? ['Remake', 'var(--color-red)'] : minsSince(i.createdAt) > i.prepMinutes * 0.7 ? ['Late soon', 'var(--color-amber)'] : ['', 'var(--color-dim)'];
-  const by = new Map<string, any[]>();
-  for (const i of waiting) by.set(i.name, [...(by.get(i.name) ?? []), i]);
-  const batches = [...by.entries()].filter(([, l]) => new Set(l.map((x) => x.tableId)).size > 1);
+  const flag = (i: any): [string, string] => chefWaitingFlag(i, minsSince);
+  const batches = chefTableBatches(waiting);
   return (
     <>
       <MHead title={`${d.station.name} station`} sub={`Shared queue · ${d.chefs.length} chef${d.chefs.length === 1 ? '' : 's'}`} />
@@ -188,7 +142,7 @@ export function StationQueuePage() {
 
       {batches.length > 0 && (
         <MSec title="Start together">
-          {batches.map(([name, l]) => { const fits = !c.onBreak && c.mine + l.length <= c.limit; return (
+          {batches.map(([name, l]) => { const fits = chefCanStart(c.onBreak, c.mine, l.length, c.limit); return (
             <div key={name} className="flex items-center border-b border-b-line stagger last:border-b-0 gap-3 py-2.5 px-0">
               <div className="flex-1 min-w-0"><b>{l.reduce((a, x) => a + x.qty, 0)} × {name}</b><div className="text-dim text-[12.5px]">{l.map((x) => x.table).join(', ')}</div></div>
               {fits ? <button className="h-8.5 py-0 px-3.5 border-0 rounded-[17px] font-semibold text-[13px] bg-fg text-bg whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease)] active:[transform:scale(.97)] in-[.m-app]:min-h-11" onClick={() => qa.claim(l.map((x) => x.id))}>Start all</button> : <span className="text-dim text-[12.5px]">At limit</span>}
@@ -226,17 +180,9 @@ export function TicketPage() {
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const d = c.d;
   if (!d) return <><MHead title="Ticket" /><Loading /></>;
-  const all: any[] = [...d.waiting, ...d.cooking, ...d.ready].filter((i) => i.tableId === Number(table));
-  if (all.length === 0) return <><MHead title="Ticket" /><Empty>Nothing left on this ticket.</Empty></>;
-  const first = all[0];
-  const active = all.filter((i) => i.status !== 'ready');
-  const target = Math.max(...all.map((i) => i.prepMinutes));
-  const placed = new Date(Math.min(...all.map((i) => new Date(i.createdAt).getTime())));
-  const secs = Math.max(0, Math.round((Date.now() - placed.getTime()) / 1000));
-  const late = Math.floor(secs / 60) - target;
-  const over = active.length > 0 && late > 0;
-  const others: any[] = (d.others ?? []).filter((o: any) => o.tableId === Number(table));
-  const mineActive = active.filter((i) => i.status === 'cooking' && i.claimedBy === c.me.id);
+    const sum = chefTicketSummary(d, Number(table), c.me.id);
+  if (!sum) return <><MHead title="Ticket" /><Empty>Nothing left on this ticket.</Empty></>;
+  const { all, first, active, target, placed, secs, late, over, others, mineActive } = sum;
   const look = (i: any): [string, string, string, () => void] | null => {
     if (i.status === 'ready') return ['✓ Ready', 'rgba(94,184,138,.14)', '#7fcfa3', () => {}];
     if (i.status === 'waiting') return ['Start', 'var(--color-fg)', 'var(--color-bg)', () => qa.claim([i.id])];
@@ -252,7 +198,7 @@ export function TicketPage() {
           <div className="text-dim text-[12.5px]">Target {target} min · placed {placed.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</div>
         </div>
       </div>
-      <div className="flex rounded-[3px] overflow-hidden bg-chip2 h-1"><div style={{ background: over ? 'var(--color-amber)' : 'var(--color-blue2)', width: `${Math.min(100, (secs / 60 / target) * 100)}%` }} /></div>
+      <div className="flex rounded-[3px] overflow-hidden bg-chip2 h-1"><div style={{ background: over ? 'var(--color-amber)' : 'var(--color-blue2)', width: `${sum.barPct}%` }} /></div>
       <MSec title="Dishes for your station">
         {all.map((i) => { const l = look(i); const done = i.status === 'ready'; return (
           <div key={i.id} className="flex py-3.5 px-0 border-b border-b-line stagger last:border-b-0 gap-3 items-center">
@@ -282,14 +228,11 @@ export function TicketPage() {
 
 // ---------- Done today (MW-Chef-Done) ----------
 export function ChefDoneM() {
-  const q = useQuery({ queryKey: ['done'], queryFn: () => api('/kitchen/done') });
+  const q = useDoneToday();
   const rows: any[] = q.data ?? [];
-  const st = doneStats(rows);
-  const now = new Date();
-  const hours = Array.from({ length: 6 }, (_, i) => (now.getHours() - 5 + i + 24) % 24);
-  const per = hours.map((h) => rows.filter((r) => r.readyAt && new Date(r.readyAt).getHours() === h).reduce((a, r) => a + r.qty, 0));
-  const max = Math.max(1, ...per);
-  const label = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'a' : 'p'}`;
+  const st = chefDoneStats(rows);
+  const { hours, per, max } = chefDishesPerHour(rows);
+  const label = chefHourLabel;
   return !q.data ? <Loading /> : (
     <>
       <div className="flex gap-3 pb-3.5 border-b border-b-line items-start">
@@ -324,9 +267,8 @@ export function ChefDoneM() {
 
 // ---------- Stock (MW-Chef-Stock) ----------
 export function ChefStockM() {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['stock'], queryFn: () => api('/kitchen/stock') });
-  const m = useMutation({ mutationFn: ([id, available]: [number, boolean]) => api(`/kitchen/dishes/${id}/stock`, { method: 'PATCH', body: { available } }), onSuccess: () => qc.invalidateQueries() });
+  const q = useStock();
+  const m = useStockToggle();
   const d = q.data;
   return (
     <>
@@ -336,7 +278,7 @@ export function ChefStockM() {
           {d.dishes.map((x: any) => (
             <div key={x.id} className="flex items-center border-b border-b-line stagger last:border-b-0 gap-3 min-h-15 p-0">
               <div className="flex-1 min-w-0"><b style={{ color: x.available ? 'var(--color-fg)' : 'var(--color-dim)' }}>{x.name}</b><div className="text-[12.5px]" style={{ color: x.available ? 'var(--color-dim)' : 'var(--color-red)' }}>{x.available ? `${x.made} made today` : 'Sold out · hidden from menu'}</div></div>
-              <button role="switch" aria-checked={x.available} aria-label={`${x.name} available`} className="w-13 h-11 border-0 bg-transparent p-0 flex items-center justify-end [&>span]:w-11 [&>span]:h-6.5 [&>span]:rounded-[13px] [&>span]:p-0.75 [&>span]:bg-[#3a3a40] [&>span]:flex [&>span]:items-center [&>span]:justify-start [&>span]:[transition:background-color_var(--t-base)_var(--ease)] [&>span.on]:bg-blue2 [&>span.on]:justify-end [&_i]:w-5 [&_i]:h-5 [&_i]:rounded-[10px] [&_i]:bg-fg" onClick={() => m.mutate([x.id, !x.available])}><span className={(x.available) ? "on" : ""}><i /></span></button>
+              <button role="switch" aria-checked={x.available} aria-label={`${x.name} available`} className="w-13 h-11 border-0 bg-transparent p-0 flex items-center justify-end [&>span]:w-11 [&>span]:h-6.5 [&>span]:rounded-[13px] [&>span]:p-0.75 [&>span]:bg-[#3a3a40] [&>span]:flex [&>span]:items-center [&>span]:justify-start [&>span]:[transition:background-color_var(--t-base)_var(--ease)] [&>span.on]:bg-blue2 [&>span.on]:justify-end [&_i]:w-5 [&_i]:h-5 [&_i]:rounded-[10px] [&_i]:bg-fg" onClick={() => m.mutate({ id: x.id, available: !x.available })}><span className={(x.available) ? "on" : ""}><i /></span></button>
             </div>
           ))}
           {d.dishes.length === 0 && <Empty>No dishes on this station</Empty>}
@@ -348,16 +290,15 @@ export function ChefStockM() {
 }
 
 // ---------- Profile (MW-Profile, chef version) ----------
-const START = 18 * 60, END = 23 * 60; // tonight's shift window shown in the design
 export function ChefProfilePage() {
   const nav = useNavigate();
   const c = useChef();
-  const done = useQuery({ queryKey: ['done'], queryFn: () => api('/kitchen/done') });
+  const done = useDoneToday();
   const { unread } = useNotifications();
-  const logout = async () => { await api('/auth/logout', { body: {} }).catch(() => {}); session.clear(); nav({ to: '/login' }); };
-  const now = new Date(); const m = now.getHours() * 60 + now.getMinutes();
-  const pct = Math.max(0, Math.min(100, ((m - START) / (END - START)) * 100));
-  const st = doneStats(done.data ?? []);
+  const lo = useLogout();
+  const logout = async () => { await lo.mutateAsync(); nav({ to: '/login' }); };
+  const pct = chefShiftProgress();
+  const st = chefDoneStats(done.data ?? []);
   const have = !!done.data;
   const nums: [string, string][] = [['Dishes made', have ? String(st.made) : '–'], ['Avg prep time', have ? `${st.avg}m` : '–'], ['On time', have ? `${st.onTime}%` : '–']];
   return (

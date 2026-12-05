@@ -1,14 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { usePublicSite } from '@dineos/core';
 
 /** "Find your restaurant": staff type the restaurant code (the part before -dineos) and get its address. */
 export function Find() {
+  const site = usePublicSite();
   const [code, setCode] = useState('');
   const [url, setUrl] = useState<string | null>(null);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setUrl(null); setBusy(true);
-    try { setUrl((await api<{ url: string }>(`/public/find?slug=${encodeURIComponent(code.trim().toLowerCase())}`, { token: null })).url); }
+    try { setUrl((await site.find.mutateAsync(code)).url); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return (

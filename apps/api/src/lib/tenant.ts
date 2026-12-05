@@ -4,7 +4,7 @@ import { isSlug, type Branding, type Feature, type Features } from '@dineos/shar
 import { db, schema as s } from '../db/client.js';
 import { hostOf as hostOfRaw, platformHost, productHost, tenantSuffix } from './hosts.js';
 
-export type Tenant = { id: number; slug: string; name: string; status: 'active' | 'suspended' | 'deactivated'; features: Features; branding: Branding };
+export type Tenant = { id: number; slug: string; name: string; plan: string; status: 'active' | 'suspended' | 'deactivated'; features: Features; branding: Branding };
 
 declare module 'hono' {
   interface ContextVariableMap { tenant: Tenant }
@@ -39,7 +39,7 @@ async function lookup(host: string): Promise<Tenant | null> {
   if (!row && dev && process.env.NODE_ENV !== 'production' && !host.endsWith(sfx) && isSlug(dev)) {
     [row] = await db.select().from(s.restaurants).where(eq(s.restaurants.slug, dev));
   }
-  return row ? { id: row.id, slug: row.slug, name: row.name, status: row.status, features: row.features, branding: row.branding } : null;
+  return row ? { id: row.id, slug: row.slug, name: row.name, plan: row.plan, status: row.status, features: row.features, branding: row.branding } : null;
 }
 
 /** The restaurant behind a Host header (cached for 60 s), or null. */

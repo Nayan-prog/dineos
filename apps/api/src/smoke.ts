@@ -215,6 +215,11 @@ ok((await call('GET', '/floor/tables', undefined, owner, 'nobody' + SUFFIX)).sta
 ok((await call('GET', '/auth/me', undefined, undefined, 'example.com')).status === 404, 'unknown host -> 404');
 ok((await call('GET', '/health', undefined, undefined, 'example.com')).status === 200, '/api/health works on any host');
 
+// GET /api/tenant: the restaurant behind the address
+const tn1 = await call('GET', '/tenant'), tn2 = await call('GET', '/tenant', undefined, undefined, XYZ);
+ok(tn1.slug === 'demo' && tn1.name === 'Spice Garden' && tn1.plan === 'full' && tn1.features.analytics === true && tn1.branding && !('id' in tn1) && tn2.slug === 'xyz', '/api/tenant returns name, slug, plan, features and branding for the address');
+ok((await call('GET', '/tenant', undefined, undefined, PRODUCT)).status === 404 && (await call('GET', '/tenant', undefined, undefined, PLATFORM)).status === 404 && (await call('GET', '/tenant', undefined, undefined, 'nobody' + SUFFIX)).status === 404, '/api/tenant is for restaurant addresses only (product, platform and unknown -> 404)');
+
 // the product site and the platform panel are not restaurants
 ok((await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' }, undefined, PRODUCT)).status === 404, `${PRODUCT} (product site) is not a restaurant: sign-in -> 404`);
 ok((await call('GET', '/floor/tables', undefined, owner, PRODUCT)).status === 404 && (await call('GET', '/floor/tables', undefined, owner, PLATFORM)).status === 404, 'restaurant routes do not exist on the product or platform address');

@@ -1,8 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { createCore, CoreProvider } from '@dineos/core';
 import { createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider } from '@tanstack/react-router';
-import { queryClient, session } from './api';
+import { coreOptions } from './adapters';
 import { homeFor, Shell, ToastProvider } from './ui';
 import { Login } from './pages/auth/Auth';
 import Dashboard from './pages/manager/Dashboard';
@@ -15,6 +15,9 @@ import { Analytics, Billing, Menu, Settings, Shifts, Staff } from './pages/manag
 import { Alerts, TakeOrder, WaiterHome } from './pages/waiter/Waiter';
 import { ChefDone, ChefStock, StationQueue } from './pages/chef/Chef';
 import Guest from './pages/guest/Guest';
+
+// the core is created once, here: the API client, saved sign-in and query cache for the whole app
+const core = createCore(coreOptions);
 
 const TEAM = ['owner', 'manager', 'admin'];
 const MONEY = ['owner', 'manager'];
@@ -31,7 +34,7 @@ const kitchenRoute = createRoute({
 
 const routes = [
   // keep literal paths so links are type-checked
-  createRoute({ getParentRoute: () => root, path: '/', beforeLoad: () => { const s = session.get(); throw redirect({ to: s ? homeFor(s.staff.role) : '/login' }); } }),
+  createRoute({ getParentRoute: () => root, path: '/', beforeLoad: () => { const s = core.session.get(); throw redirect({ to: s ? homeFor(s.staff.role) : '/login' }); } }),
   createRoute({ getParentRoute: () => root, path: '/login', component: Login }),
   createRoute({ getParentRoute: () => root, path: '/t/$qr', component: Guest }),
   // owner · manager · admin (admin never receives money fields from the API)
@@ -76,8 +79,8 @@ declare module '@tanstack/react-router' { interface Register { router: typeof ro
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
+    <CoreProvider core={core}>
       <ToastProvider><RouterProvider router={router} /></ToastProvider>
-    </QueryClientProvider>
+    </CoreProvider>
   </StrictMode>,
 );
