@@ -9,6 +9,7 @@ import { db, schema as s } from './db/client.js';
 import { verify } from './lib/auth.js';
 import { join, leaveAll, room } from './lib/live.js';
 import { escalate } from './lib/service.js';
+import { resolveTenant, tenantForHost } from './lib/tenant.js';
 import { auth } from './routes/auth.js';
 import { guest } from './routes/guest.js';
 import { floor } from './routes/floor.js';
@@ -22,6 +23,9 @@ const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 app.use('*', logger());
 app.use('/api/*', cors({ origin: (o) => o ?? '*', allowHeaders: ['Content-Type', 'Authorization'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
 
+// every /api request belongs to one restaurant, found from the Host header (health check and the future /api/platform panel are exempt)
+app.use('/api/*', (c, next) => (c.req.path === '/api/health' || c.req.path.startsWith('/api/platform') ? next() : resolveTenant(c, next)));
+
 app.get('/api/health', (c) => c.json({ ok: true }));
 app.route('/api/auth', auth);
 app.route('/api/guest', guest);
@@ -31,15 +35,19 @@ app.route('/api/team', team);
 app.route('/api/manage', manage);
 
 /**
- * Live updates: connect to /ws?token=<jwt>. The server only sends small events
+ * Live updates: connect to /ws?token=<jwt> on the restaurant's own address (the token must belong to that restaurant). The server only sends small events
  * ({ type: 'item.updated', ... }); clients refetch what they show.
  */
 app.get('/ws', upgradeWebSocket(async (c) => {
   const t = c.req.query('token') ?? '';
+  const tenant = await tenantForHost(c.req.header('host'));
   return {
     async onOpen(_e, ws) {
       try {
+        if (!tenant) { ws.close(4004, 'restaurant not found'); return; }
+        if (tenant.status !== 'active') { ws.close(4003, 'restaurant paused'); return; }
         const cl = await verify(t);
+        if (cl.rid !== tenant.id) { ws.close(4003, 'wrong restaurant'); return; }
         if (cl.kind === 'guest') { join(room.session(cl.sessionId), ws); return; }
         join(room.staff(cl.sub), ws);
         if (cl.role === 'waiter') join(room.waiters(cl.rid), ws);

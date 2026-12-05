@@ -30,6 +30,7 @@ export const requireStaff = (...roles: Role[]) => async (c: Context, next: Next)
   let claims: Claims;
   try { claims = await verify(t); } catch { throw new HTTPException(401, { message: 'Session expired, sign in again' }); }
   if (claims.kind !== 'staff') throw new HTTPException(403, { message: 'Staff only' });
+  if (claims.rid !== c.get('tenant')?.id) throw new HTTPException(403, { message: 'Wrong restaurant' });
   if (roles.length && !roles.includes(claims.role)) throw new HTTPException(403, { message: 'Your role cannot do this' });
   c.set('staff', claims);
   await next();
@@ -41,6 +42,7 @@ export const requireGuest = async (c: Context, next: Next) => {
   let claims: Claims;
   try { claims = await verify(t); } catch { throw new HTTPException(401, { message: 'Session expired, scan the QR again' }); }
   if (claims.kind !== 'guest') throw new HTTPException(403, { message: 'Guests only' });
+  if (claims.rid !== c.get('tenant')?.id) throw new HTTPException(403, { message: 'Wrong restaurant' });
   c.set('guest', claims);
   await next();
 };

@@ -8,6 +8,7 @@
     "typecheck": "turbo run typecheck",
     "db:push": "pnpm --filter @dineos/api db:push",
     "db:seed": "pnpm --filter @dineos/api db:seed",
+    "db:tenants": "pnpm --filter @dineos/api db:tenants",
     "db:reset": "pnpm --filter @dineos/api db:reset"
   },
   "devDependencies": {

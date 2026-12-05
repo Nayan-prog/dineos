@@ -1,12 +1,49 @@
-/** End-to-end check against a running API (pnpm dev) and a freshly seeded database. Run: pnpm --filter @dineos/api test:flow */
+/**
+ * End-to-end check against a running API and a freshly seeded database (restaurants "demo" and "xyz").
+ * Run: pnpm --filter @dineos/api test:flow
+ * Every request carries a Host header: the API finds the restaurant from it. The server under test needs
+ * TENANT_SUFFIX=-dineos.localhost and a short TENANT_CACHE_MS (e.g. 300) so status / feature changes show up quickly.
+ */
+import http from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { sql } from './db/client.js';
+
 const API = process.env.API_URL ?? 'http://localhost:4000/api';
+const SUFFIX = process.env.TENANT_SUFFIX ?? '-dineos.localhost';
+const DEMO = 'demo' + SUFFIX, XYZ = 'xyz' + SUFFIX, LEGACY = process.env.LEGACY_HOST ?? 'dineos.scaleagee.com';
+const CACHE_WAIT = Number(process.env.TENANT_CACHE_MS ?? 60000) + 250;
 let failures = 0;
 const ok = (cond: unknown, msg: string) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failures++; };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function call(method: string, path: string, body?: unknown, token?: string) {
-  const res = await fetch(API + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const json = await res.json().catch(() => ({}));
-  return (Array.isArray(json) ? Object.assign(json, { status: res.status }) : { status: res.status, ...json }) as any;
+/** one request; `host` is the restaurant address the browser would be on (default: demo) */
+function call(method: string, path: string, body?: unknown, token?: string, host = DEMO): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : undefined;
+    const req = http.request(API + path, { method, headers: { host, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
+      let buf = ''; res.on('data', (d) => (buf += d)); res.on('end', () => {
+        let json: any = {}; try { json = JSON.parse(buf); } catch { /* not json */ }
+        resolve((Array.isArray(json) ? Object.assign(json, { status: res.statusCode }) : { status: res.statusCode, ...json }) as any);
+      });
+    });
+    req.on('error', reject); if (data) req.write(data); req.end();
+  });
+}
+const onXyz = (method: string, path: string, body?: unknown, token?: string) => call(method, path, body, token, XYZ);
+
+/** open /ws on a given host and report how the server closed it (null = still open after 700 ms) */
+function wsCloseCode(token: string, host: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const u = new URL(API.replace(/\/api$/, '') + '/ws?token=' + encodeURIComponent(token));
+    const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { host, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } });
+    const done = (v: number | null, sock?: any) => { sock?.destroy(); resolve(v); };
+    req.on('upgrade', (_res, sock) => {
+      const t = setTimeout(() => done(null, sock), 700);
+      sock.on('data', (b: Buffer) => { if ((b[0] & 0x0f) === 8 && b.length >= 4) { clearTimeout(t); done((b[2] << 8) | b[3], sock); } });
+      sock.on('error', () => { clearTimeout(t); done(-1, sock); });
+    });
+    req.on('response', () => resolve(-2)); req.on('error', () => resolve(-1)); req.end();
+  });
 }
 
 const owner = (await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' })).token;
@@ -101,6 +138,113 @@ ok(bill.total > 0 && bill.lines.length >= 2, 'waiter sees the bill');
 ok((await call('GET', `/floor/sessions/${ses.id}/bill`, undefined, admin)).status === 403, 'admin cannot see bills');
 const pay = await call('POST', `/floor/sessions/${ses.id}/pay`, { method: 'upi' }, priya);
 ok(pay.status === 409 || pay.total > 0, 'pay refuses while dishes cook, or closes the table');
+
+// ---------------- many restaurants, one database: demo and xyz must not see each other ----------------
+console.log('\n— restaurant isolation —');
+const xOwner = (await onXyz('POST', '/auth/login', { email: 'owner@xyzkitchen.in', password: 'xyzpass123' })).token;
+const xWaiter = (await onXyz('POST', '/auth/pin', { phone: '9811111111', pin: '4444' })).token;
+ok(xOwner && xWaiter, 'xyz staff sign in on the xyz address');
+const dTables = await call('GET', '/floor/tables', undefined, owner);
+const xTablesList = await onXyz('GET', '/floor/tables', undefined, xOwner);
+ok(dTables.tables.length === 26 && xTablesList.tables.length === 6 && xTablesList.tables.every((t: any) => /^X\d/.test(t.code)), 'each address shows only its own tables (26 demo, 6 xyz)');
+const me1 = await call('GET', '/auth/me', undefined, owner);
+const me2 = await onXyz('GET', '/auth/me', undefined, xOwner);
+ok(me1.restaurant.slug === 'demo' && me2.restaurant.slug === 'xyz', '/auth/me returns the restaurant slug');
+ok((await call('POST', '/auth/pin', { phone: '9811111111', pin: '1111' })).staff?.name === 'Priya Sharma' && (await onXyz('POST', '/auth/pin', { phone: '9811111111', pin: '4444' })).staff?.name === 'Dev Patel', 'the same phone number belongs to a different waiter in each restaurant');
+
+// a demo token and demo logins do not work on the xyz address
+const cross = await onXyz('GET', '/floor/tables', undefined, owner);
+ok(cross.status === 403 && cross.error === 'Wrong restaurant', 'demo staff token on the xyz address -> 403 Wrong restaurant');
+const crossW = await onXyz('GET', '/team/tasks', undefined, priya);
+ok(crossW.status === 403, 'demo waiter token on the xyz address -> 403');
+const crossBack = await call('GET', '/floor/tables', undefined, xOwner);
+ok(crossBack.status === 403, 'xyz token on the demo address -> 403');
+const loginEmail = await onXyz('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' });
+ok(loginEmail.status === 400 && !loginEmail.token, 'demo email login on the xyz address fails');
+const loginPin = await onXyz('POST', '/auth/pin', { phone: '9822222222', pin: '2222' });
+ok(loginPin.status === 400 && !loginPin.token, 'demo chef phone + PIN on the xyz address fails');
+ok((await onXyz('POST', '/auth/signup', { name: 'x', email: 'x@x.in', password: 'password1', restaurantName: 'Nope', city: 'x', role: 'owner' })).status === 404, 'public sign-up is gone');
+
+// table QR codes only open on their own restaurant
+const dQr = (await call('GET', `/floor/tables/${dTables.tables[0].id}`, undefined, owner)).table.qrToken;
+const xQr = (await onXyz('GET', `/floor/tables/${xTablesList.tables[0].id}`, undefined, xOwner)).table.qrToken;
+const qrWrong = await onXyz('GET', `/guest/table/${dQr}`);
+ok(qrWrong.status === 404 && qrWrong.error === 'This QR code is not valid here.', 'demo table QR on the xyz address -> 404');
+ok((await call('GET', `/guest/table/${xQr}`)).status === 404, 'xyz table QR on the demo address -> 404');
+ok((await onXyz('GET', `/guest/table/${xQr}`)).status === 200 && (await call('GET', `/guest/table/${dQr}`)).status === 200, 'each QR opens on its own address');
+ok((await onXyz('POST', `/guest/table/${dQr}/start`, { phone: '9998887775' })).status === 404, 'a QR cannot start a guest sign-in on another restaurant');
+const xQrUrl = (await onXyz('GET', `/floor/tables/${xTablesList.tables[0].id}`, undefined, xOwner)).table.qrUrl;
+ok(xQrUrl.includes(XYZ) && xQrUrl.endsWith(xQr), 'QR links are built from the restaurant address');
+
+// ids from another restaurant are refused (a manager cannot reach into the other restaurant by guessing ids)
+const xyzDish = (await onXyz('GET', '/floor/menu', undefined, xOwner)).flatMap((c: any) => c.dishes)[0];
+ok((await call('PATCH', `/manage/dishes/${xyzDish.id}`, { price: 100 }, owner)).status === 404, "a demo manager cannot edit an xyz dish");
+ok((await call('PATCH', `/floor/tables/${xTablesList.tables[0].id}`, { seats: 9 }, owner)).status === 404, 'a demo manager cannot edit an xyz table');
+const demoArea = (await call('GET', '/floor/areas', undefined, owner))[0];
+ok((await onXyz('POST', '/floor/tables', { code: 'Z9', seats: 4, shape: 'square', areaId: demoArea.id }, xOwner)).status === 404, 'a table cannot be put in another restaurant\'s area');
+ok((await onXyz('PUT', `/team/staff/${(await call('GET', '/team/staff', undefined, owner)).staff[0].id}/tables`, { tableIds: [] }, xOwner)).status === 404, 'xyz cannot change a demo waiter\'s tables');
+
+// unknown addresses
+ok((await call('GET', '/floor/tables', undefined, owner, 'nobody' + SUFFIX)).status === 404, 'unknown restaurant address -> 404');
+ok((await call('GET', '/auth/me', undefined, undefined, 'example.com')).status === 404, 'unknown host -> 404');
+ok((await call('GET', '/health', undefined, undefined, 'example.com')).status === 200, '/api/health works on any host');
+
+// the original address is the demo restaurant
+const legacy = await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' }, undefined, LEGACY);
+ok(legacy.token && legacy.staff.restaurantId === me1.restaurant.id, `${LEGACY} opens the demo restaurant`);
+ok((await call('GET', '/floor/tables', undefined, legacy.token, LEGACY)).tables.length === 26, `${LEGACY} shows the demo tables`);
+ok((await call('GET', '/floor/tables', undefined, owner, LEGACY)).tables.length === 26, 'a token from demo-dineos works on the legacy address (same restaurant)');
+
+// live updates are checked against the address too
+ok(await wsCloseCode(owner, XYZ) === 4003, 'WebSocket: demo token on the xyz address is closed with 4003');
+ok(await wsCloseCode(xOwner, DEMO) === 4003, 'WebSocket: xyz token on the demo address is closed with 4003');
+ok(await wsCloseCode(owner, DEMO) === null, 'WebSocket: demo token on the demo address stays open');
+ok(await wsCloseCode(xOwner, XYZ) === null, 'WebSocket: xyz token on the xyz address stays open');
+ok(await wsCloseCode(owner, 'nobody' + SUFFIX) === 4004, 'WebSocket: unknown address is closed with 4004');
+
+// features: turn analytics off for xyz
+const setFeature = async (name: string, on: boolean) => { await sql`update restaurants set features = jsonb_set(features, ${[name]}, ${String(on)}::jsonb) where slug = 'xyz'`; await sleep(CACHE_WAIT); };
+const setStatus = async (status: string) => { await sql`update restaurants set status = ${status}::tenant_status where slug = 'xyz'`; await sleep(CACHE_WAIT); };
+try {
+  ok((await onXyz('GET', '/manage/analytics', undefined, xOwner)).status === 200, 'analytics works while the feature is on');
+  await setFeature('analytics', false);
+  const off = await onXyz('GET', '/manage/analytics', undefined, xOwner);
+  ok(off.status === 403 && off.code === 'FEATURE_OFF' && off.error === 'Not enabled for this restaurant', 'analytics off -> 403 FEATURE_OFF');
+  ok((await call('GET', '/manage/analytics', undefined, owner)).status === 200, 'demo still has analytics (features are per restaurant)');
+  await setFeature('analytics', true);
+  ok((await onXyz('GET', '/manage/analytics', undefined, xOwner)).status === 200, 'analytics back on -> works again');
+
+  await setFeature('qrOrdering', false);
+  ok((await onXyz('GET', `/guest/table/${xQr}`)).code === 'FEATURE_OFF', 'qrOrdering off -> guest pages are closed');
+  await setFeature('qrOrdering', true);
+  await setFeature('billing', false);
+  ok((await onXyz('GET', '/floor/bills', undefined, xOwner)).code === 'FEATURE_OFF', 'billing off -> bill endpoints are closed');
+  await setFeature('billing', true);
+  await setFeature('kitchenQueue', false);
+  const xChef = (await onXyz('POST', '/auth/pin', { phone: '9822222221', pin: '5555' })).token;
+  ok((await onXyz('GET', '/kitchen/queue', undefined, xChef)).code === 'FEATURE_OFF', 'kitchenQueue off -> queue is closed');
+  await setFeature('kitchenQueue', true);
+  await setFeature('alerts', false);
+  ok((await onXyz('GET', '/team/tasks', undefined, xWaiter)).code === 'FEATURE_OFF', 'alerts off -> task endpoints are closed');
+  await setFeature('alerts', true);
+  await setFeature('shifts', false);
+  ok((await onXyz('PATCH', '/team/staff/1', { onBreak: true }, xOwner)).code === 'FEATURE_OFF', 'shifts off -> shift changes are closed');
+  await setFeature('shifts', true);
+
+  // status: suspended -> 403 PAUSED on any request, then reactivate
+  await setStatus('suspended');
+  const paused = await onXyz('GET', '/floor/tables', undefined, xOwner);
+  ok(paused.status === 403 && paused.code === 'PAUSED' && paused.error === 'This restaurant is paused', 'suspended restaurant -> 403 PAUSED');
+  ok((await onXyz('POST', '/auth/login', { email: 'owner@xyzkitchen.in', password: 'xyzpass123' })).code === 'PAUSED', 'suspended: sign-in is refused too');
+  ok((await onXyz('GET', `/guest/table/${xQr}`)).code === 'PAUSED', 'suspended: guest pages are refused too');
+  ok((await call('GET', '/floor/tables', undefined, owner)).status === 200, 'suspending xyz does not affect demo');
+  ok(await wsCloseCode(xOwner, XYZ) === 4003, 'suspended: WebSocket is closed');
+  await setStatus('active');
+  ok((await onXyz('GET', '/floor/tables', undefined, xOwner)).status === 200, 'reactivated -> works again');
+} finally {
+  await sql`update restaurants set status = 'active', features = ${JSON.stringify(Object.fromEntries(['qrOrdering', 'kitchenQueue', 'alerts', 'shifts', 'analytics', 'billing', 'delivery', 'onlinePayments'].map((f) => [f, true])))}::jsonb where slug = 'xyz'`;
+}
+await sql.end();
 
 console.log(`\n${failures ? failures + ' check(s) failed' : 'All checks passed'}`);
 process.exit(failures ? 1 : 0);

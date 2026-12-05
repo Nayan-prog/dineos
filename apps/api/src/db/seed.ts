@@ -6,8 +6,18 @@ import { eq } from 'drizzle-orm';
 const hash = (p: string) => bcrypt.hashSync(p, 8);
 const minsAgo = (m: number) => new Date(Date.now() - m * 60000);
 
-const [r] = await db.insert(s.restaurants).values({ name: 'Spice Garden', city: 'Pune', address: 'FC Road, Pune' }).returning();
+// a seed makes a fresh database: it refuses to run on top of existing restaurants (use pnpm db:reset to wipe first)
+if ((await db.select({ id: s.restaurants.id }).from(s.restaurants).limit(1)).length) {
+  console.error('This database already has restaurants. Run pnpm db:reset to wipe and reseed it.');
+  await sql.end();
+  process.exit(1);
+}
+
+// ---------- restaurant 1: "demo" (Spice Garden), the full demo with a live evening ----------
+const [r] = await db.insert(s.restaurants).values({ name: 'Spice Garden', city: 'Pune', address: 'FC Road, Pune', slug: 'demo' }).returning();
 const rid = r.id;
+// the live site address and plain localhost both open the demo restaurant
+await db.insert(s.tenantDomains).values([{ domain: (process.env.LEGACY_HOST ?? 'dineos.scaleagee.com').toLowerCase(), restaurantId: rid }, { domain: 'localhost', restaurantId: rid }]);
 
 const areaRows = await db.insert(s.areas).values([
   { restaurantId: rid, name: 'Main hall', sort: 1 }, { restaurantId: rid, name: 'Terrace', sort: 2 }, { restaurantId: rid, name: 'Private room', sort: 3 },
@@ -140,7 +150,28 @@ await db.insert(s.activity).values([
   { restaurantId: rid, kind: 'bill', text: 'P1 paid by card' },
 ]);
 
-console.log(`Seeded Spice Garden (restaurant ${rid}).
+// ---------- restaurant 2: "xyz" (small, for testing that restaurants cannot see each other) ----------
+// Its waiter has the same phone number as the demo waiter (different PIN), which is allowed now that phone numbers are unique per restaurant.
+const [xr] = await db.insert(s.restaurants).values({ name: 'XYZ Kitchen', city: 'Mumbai', address: 'Linking Road, Mumbai', slug: 'xyz' }).returning();
+const xAreas = await db.insert(s.areas).values([{ restaurantId: xr.id, name: 'Floor', sort: 1 }, { restaurantId: xr.id, name: 'Patio', sort: 2 }]).returning();
+const xStations = await db.insert(s.stations).values(['Grill', 'Bar'].map((name) => ({ restaurantId: xr.id, name }))).returning();
+const xTables = await db.insert(s.tables).values(['X1', 'X2', 'X3', 'X4', 'X5', 'X6'].map((code, i) => ({ restaurantId: xr.id, areaId: xAreas[i < 4 ? 0 : 1].id, code, seats: 4, shape: 'square' as const, qrToken: token() }))).returning();
+const xGrill = xStations[0].id, xBar = xStations[1].id;
+const xCats = await db.insert(s.categories).values(['Mains', 'Drinks'].map((name, i) => ({ restaurantId: xr.id, name, sort: i }))).returning();
+const xDishes = await db.insert(s.dishes).values([
+  ['Grilled Chicken', xCats[0].id, xGrill, 420, false, 18], ['Paneer Steak', xCats[0].id, xGrill, 360, true, 15], ['Veg Burger', xCats[0].id, xGrill, 240, true, 10],
+  ['Mojito', xCats[1].id, xBar, 180, true, 4], ['Cold Coffee', xCats[1].id, xBar, 160, true, 4],
+].map(([name, categoryId, stationId, rs, veg, prepMinutes]) => ({ restaurantId: xr.id, name: name as string, categoryId: categoryId as number, stationId: stationId as number, price: (rs as number) * 100, veg: veg as boolean, prepMinutes: prepMinutes as number, hasSpice: false }))).returning();
+await db.insert(s.staff).values({ restaurantId: xr.id, name: 'Zara Khan', phone: '9700000001', email: 'owner@xyzkitchen.in', role: 'owner', passwordHash: hash('xyzpass123') });
+const [xWaiter] = await db.insert(s.staff).values({ restaurantId: xr.id, name: 'Dev Patel', phone: '9811111111', role: 'waiter', pinHash: hash('4444'), areaId: xAreas[0].id }).returning();
+await db.insert(s.staff).values({ restaurantId: xr.id, name: 'Maya Iyer', phone: '9822222221', role: 'chef', pinHash: hash('5555'), stationId: xGrill });
+await db.insert(s.waiterTables).values(xTables.slice(0, 4).map((t) => ({ staffId: xWaiter.id, tableId: t.id })));
+const [xSes] = await db.insert(s.sessions).values({ restaurantId: xr.id, tableId: xTables[0].id, guestCount: 2, waiterId: xWaiter.id, openedAt: minsAgo(15) }).returning();
+const [xOrd] = await db.insert(s.orders).values({ restaurantId: xr.id, sessionId: xSes.id, placedBy: 'staff', staffId: xWaiter.id }).returning();
+await db.insert(s.orderItems).values({ restaurantId: xr.id, orderId: xOrd.id, sessionId: xSes.id, dishId: xDishes[0].id, stationId: xGrill, qty: 2, guestNo: 1, unitPrice: xDishes[0].price });
+
+console.log(`Seeded Spice Garden (restaurant ${rid}, slug demo) and XYZ Kitchen (slug xyz).
+  XYZ owner   owner@xyzkitchen.in / xyzpass123 · waiter 9811111111 PIN 4444 · chef 9822222221 PIN 5555 · QR for X1: /t/${xTables[0].qrToken}
   Owner    owner@spicegarden.in / dineos123
   Manager  manager@spicegarden.in / dineos123
   Admin    admin@spicegarden.in / dineos123

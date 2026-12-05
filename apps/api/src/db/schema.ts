@@ -1,6 +1,8 @@
 import {
-  pgTable, pgEnum, serial, integer, text, boolean, timestamp, jsonb, uniqueIndex, index, primaryKey,
+  pgTable, pgEnum, serial, integer, text, boolean, timestamp, jsonb, uniqueIndex, index, primaryKey, check,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { ALL_ON, type Branding, type Features } from '@dineos/shared';
 
 export const roleEnum = pgEnum('role', ['owner', 'manager', 'admin', 'waiter', 'chef']);
 export const itemStatusEnum = pgEnum('item_status', ['waiting', 'cooking', 'ready', 'served', 'cancelled']);
@@ -9,6 +11,7 @@ export const taskKindEnum = pgEnum('task_kind', ['food_ready', 'call', 'bill']);
 export const taskStatusEnum = pgEnum('task_status', ['open', 'taken', 'done']);
 export const shapeEnum = pgEnum('table_shape', ['round', 'square', 'long']);
 export const placedByEnum = pgEnum('placed_by', ['customer', 'staff']);
+export const tenantStatusEnum = pgEnum('tenant_status', ['active', 'suspended', 'deactivated']);
 
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -22,6 +25,23 @@ export const restaurants = pgTable('restaurants', {
   alertAreaSecs: integer('alert_area_secs').notNull().default(60),
   /** seconds before an unanswered alert goes to the manager */
   alertManagerSecs: integer('alert_manager_secs').notNull().default(120),
+  /** address part: <slug>-dineos.scaleagee.com (lowercase a-z, 0-9, hyphen, max 30) */
+  slug: text('slug').notNull(),
+  status: tenantStatusEnum('status').notNull().default('active'),
+  /** which parts of the product this restaurant has switched on */
+  features: jsonb('features').$type<Features>().notNull().default(ALL_ON),
+  /** logo, colours, font, radius (filled in by later phases) */
+  branding: jsonb('branding').$type<Branding>().notNull().default({}),
+  createdAt: created(),
+}, (t) => [uniqueIndex('restaurants_slug').on(t.slug), check('restaurants_slug_format', sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$'`)]);
+
+/** Extra addresses that open a restaurant (the legacy host, or a custom domain a restaurant brings). */
+export const tenantDomains = pgTable('tenant_domains', {
+  domain: text('domain').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  /** Cloudflare custom hostname id, when the domain is managed through Cloudflare for SaaS */
+  cfHostnameId: text('cf_hostname_id'),
+  sslStatus: text('ssl_status').notNull().default('active'),
   createdAt: created(),
 });
 
@@ -69,7 +89,7 @@ export const staff = pgTable('staff', {
   onBreak: boolean('on_break').notNull().default(false),
   active: boolean('active').notNull().default(true),
   createdAt: created(),
-}, (t) => [uniqueIndex('staff_phone').on(t.phone), uniqueIndex('staff_email').on(t.email)]);
+}, (t) => [uniqueIndex('staff_rest_phone').on(t.restaurantId, t.phone), uniqueIndex('staff_rest_email').on(t.restaurantId, t.email)]);
 
 /** which tables a waiter owns this shift */
 export const waiterTables = pgTable('waiter_tables', {

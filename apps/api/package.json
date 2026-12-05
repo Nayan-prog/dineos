@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "db:push": "drizzle-kit push --force",
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
+    "db:tenants": "tsx --env-file-if-exists=../../.env src/db/migrate-tenants.ts",
     "db:reset": "tsx --env-file-if-exists=../../.env src/db/reset.ts && drizzle-kit push --force && tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "test:flow": "tsx --env-file-if-exists=../../.env src/smoke.ts"
   },

@@ -31,6 +31,10 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   });
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && opts.token === undefined) { session.clear(); if (!location.pathname.startsWith('/login')) location.href = '/login'; }
+  if (json.code === 'PAUSED') {
+    // this restaurant is switched off: plain message (the real design comes in a later phase)
+    document.body.replaceChildren(Object.assign(document.createElement('p'), { textContent: 'This restaurant is paused', style: 'padding:48px 24px;text-align:center;font:16px Inter,system-ui,sans-serif' }));
+  }
   if (!res.ok) throw new ApiError(res.status, json.error ?? 'Something went wrong');
   return json as T;
 }

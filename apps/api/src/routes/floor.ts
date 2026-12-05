@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { and, asc, desc, eq, inArray, ne, sql as dsql } from 'drizzle-orm';
 import { z } from 'zod';
 import { createOrderInput, createTableInput, openSessionInput } from '@dineos/shared';
@@ -9,38 +9,48 @@ import { fail, log, notifyItem, openSessionFor, placeOrder, sessionTotals, waite
 import { emit, room } from '../lib/live.js';
 import { out, token } from '../lib/util.js';
 import { menuFor } from './guest.js';
+import { requireFeature, rid } from '../lib/tenant.js';
 
 export const floor = new Hono();
 floor.use('*', requireStaff());
 
-const WEB = process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173';
-const qrUrl = (t: string) => `${WEB}/t/${t}`;
+/** The QR link opens on the restaurant's own address (the host this request came in on). */
+const qrUrl = (c: Context, t: string) => {
+  const host = c.req.header('host');
+  if (!host) return `${process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173'}/t/${t}`;
+  const proto = c.req.header('x-forwarded-proto')?.split(',')[0] ?? (/^(localhost|127.|[^:]*.localhost)(:|$)/.test(host) ? 'http' : 'https');
+  return `${proto}://${host}/t/${t}`;
+};
+
+/** An id from the request body must point at this restaurant's own area / station / table. */
+const ownArea = async (c: Context, id: number) => { const [a] = await db.select({ id: s.areas.id }).from(s.areas).where(and(eq(s.areas.id, id), eq(s.areas.restaurantId, rid(c)))); if (!a) fail(404, 'Area not found'); };
 
 /** Waiters may only work their own tables; the manager team sees all. */
-async function assertTable(me: StaffClaims, tableId: number) {
-  const [t] = await db.select().from(s.tables).where(and(eq(s.tables.id, tableId), eq(s.tables.restaurantId, me.rid)));
+async function assertTable(c: Context, tableId: number) {
+  const me = c.get('staff') as StaffClaims;
+  const [t] = await db.select().from(s.tables).where(and(eq(s.tables.id, tableId), eq(s.tables.restaurantId, rid(c))));
   if (!t) fail(404, 'Table not found');
   if (me.role === 'waiter' && (await waiterFor(tableId)) !== me.sub) fail(403, 'This table belongs to another waiter');
   if (me.role === 'chef') fail(403, 'Chefs cannot change tables');
   return t!;
 }
 
-floor.get('/areas', async (c) => c.json(await db.select().from(s.areas).where(eq(s.areas.restaurantId, c.get('staff').rid)).orderBy(asc(s.areas.sort))));
+floor.get('/areas', async (c) => c.json(await db.select().from(s.areas).where(eq(s.areas.restaurantId, rid(c))).orderBy(asc(s.areas.sort))));
 
 floor.post('/areas', requireStaff('owner', 'manager', 'admin'), zValidator('json', z.object({ name: z.string().min(1).max(40) })), async (c) => {
-  const [a] = await db.insert(s.areas).values({ restaurantId: c.get('staff').rid, name: c.req.valid('json').name, sort: 99 }).returning();
+  const [a] = await db.insert(s.areas).values({ restaurantId: rid(c), name: c.req.valid('json').name, sort: 99 }).returning();
   return c.json(a, 201);
 });
 
-floor.get('/menu', async (c) => out(c, await menuFor(c.get('staff').rid)));
+floor.get('/menu', async (c) => out(c, await menuFor(rid(c))));
 
 /** Floor overview: every table with its live state. Waiters get only their own tables (?mine=1 is implied). */
 floor.get('/tables', async (c) => {
   const me = c.get('staff');
   const ts = await db.select({ t: s.tables, area: s.areas.name }).from(s.tables).innerJoin(s.areas, eq(s.areas.id, s.tables.areaId))
-    .where(and(eq(s.tables.restaurantId, me.rid), eq(s.tables.active, true))).orderBy(asc(s.areas.sort), asc(s.tables.id));
-  const owners = await db.select({ tableId: s.waiterTables.tableId, staffId: s.staff.id, name: s.staff.name }).from(s.waiterTables).innerJoin(s.staff, eq(s.staff.id, s.waiterTables.staffId)).where(eq(s.staff.restaurantId, me.rid));
-  const open = await db.select().from(s.sessions).where(and(eq(s.sessions.restaurantId, me.rid), ne(s.sessions.status, 'closed')));
+    .where(and(eq(s.tables.restaurantId, rid(c)), eq(s.tables.active, true))).orderBy(asc(s.areas.sort), asc(s.tables.id));
+  const owners = await db.select({ tableId: s.waiterTables.tableId, staffId: s.staff.id, name: s.staff.name }).from(s.waiterTables).innerJoin(s.staff, eq(s.staff.id, s.waiterTables.staffId)).where(eq(s.staff.restaurantId, rid(c)));
+  const open = await db.select().from(s.sessions).where(and(eq(s.sessions.restaurantId, rid(c)), ne(s.sessions.status, 'closed')));
   const ids = open.map((x) => x.id);
   const counts = ids.length ? await db.select({
     sessionId: s.orderItems.sessionId,
@@ -66,28 +76,30 @@ floor.get('/tables', async (c) => {
 floor.post('/tables', requireStaff('owner', 'manager', 'admin'), zValidator('json', createTableInput), async (c) => {
   const me = c.get('staff');
   const v = c.req.valid('json');
-  const [dupe] = await db.select({ id: s.tables.id }).from(s.tables).where(and(eq(s.tables.restaurantId, me.rid), eq(s.tables.code, v.code)));
+  const [dupe] = await db.select({ id: s.tables.id }).from(s.tables).where(and(eq(s.tables.restaurantId, rid(c)), eq(s.tables.code, v.code)));
   if (dupe) fail(409, `Table ${v.code} already exists`);
-  const [t] = await db.insert(s.tables).values({ ...v, restaurantId: me.rid, qrToken: token() }).returning();
-  await log(me.rid, 'table', `Table ${t.code} added`, me.sub);
-  emit([room.team(me.rid)], { type: 'table.updated', tableId: t.id });
-  return c.json({ ...t, qrUrl: qrUrl(t.qrToken) }, 201);
+  await ownArea(c, v.areaId);
+  const [t] = await db.insert(s.tables).values({ ...v, restaurantId: rid(c), qrToken: token() }).returning();
+  await log(rid(c), 'table', `Table ${t.code} added`, me.sub);
+  emit([room.team(rid(c))], { type: 'table.updated', tableId: t.id });
+  return c.json({ ...t, qrUrl: qrUrl(c, t.qrToken) }, 201);
 });
 
 floor.patch('/tables/:id', requireStaff('owner', 'manager', 'admin'), zValidator('json', createTableInput.partial().extend({ active: z.boolean().optional(), newQr: z.boolean().optional() })), async (c) => {
   const me = c.get('staff');
   const { newQr, ...v } = c.req.valid('json');
-  const [t] = await db.update(s.tables).set({ ...v, ...(newQr ? { qrToken: token() } : {}) }).where(and(eq(s.tables.id, Number(c.req.param('id'))), eq(s.tables.restaurantId, me.rid))).returning();
+  if (v.areaId !== undefined) await ownArea(c, v.areaId);
+  const [t] = await db.update(s.tables).set({ ...v, ...(newQr ? { qrToken: token() } : {}) }).where(and(eq(s.tables.id, Number(c.req.param('id'))), eq(s.tables.restaurantId, rid(c)))).returning();
   if (!t) fail(404, 'Table not found');
-  return c.json({ ...t, qrUrl: qrUrl(t.qrToken) });
+  return c.json({ ...t, qrUrl: qrUrl(c, t.qrToken) });
 });
 
 /** Table dashboard: QR, current guests, every dish with its status, totals */
 floor.get('/tables/:id', async (c) => {
   const me = c.get('staff');
-  const t = await assertTable(me, Number(c.req.param('id')));
+  const t = await assertTable(c, Number(c.req.param('id')));
   const ses = await openSessionFor(t.id);
-  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, me.rid));
+  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
   const items = ses ? await db.select({
     id: s.orderItems.id, name: s.dishes.name, veg: s.dishes.veg, qty: s.orderItems.qty, guestNo: s.orderItems.guestNo, spice: s.orderItems.spice, options: s.orderItems.options,
     note: s.orderItems.note, unitPrice: s.orderItems.unitPrice, status: s.orderItems.status, createdAt: s.orderItems.createdAt, chef: s.staff.name,
@@ -101,7 +113,7 @@ floor.get('/tables/:id', async (c) => {
     .innerJoin(s.sessions, eq(s.sessions.id, s.bills.sessionId)).where(and(eq(s.sessions.tableId, t.id), dsql`${s.bills.paidAt} >= date_trunc('day', now())`));
   return out(c, {
     today,
-    table: { ...t, qrUrl: qrUrl(t.qrToken), area: area.name, waiter: w?.name ?? null },
+    table: { ...t, qrUrl: qrUrl(c, t.qrToken), area: area.name, waiter: w?.name ?? null },
     session: ses ? { ...ses, customer: cust ? { name: cust.name, phone: cust.phone, visits: cust.visits } : null } : null,
     items, totals: ses ? await sessionTotals(ses.id, r.taxPercent) : null,
   });
@@ -111,14 +123,14 @@ floor.get('/tables/:id', async (c) => {
 floor.post('/sessions', zValidator('json', openSessionInput), async (c) => {
   const me = c.get('staff');
   const v = c.req.valid('json');
-  const t = await assertTable(me, v.tableId);
+  const t = await assertTable(c, v.tableId);
   const existing = await openSessionFor(t.id);
   if (existing) {
     const [u] = await db.update(s.sessions).set({ guestCount: v.guestCount }).where(eq(s.sessions.id, existing.id)).returning();
     return c.json(u);
   }
-  const [ses] = await db.insert(s.sessions).values({ restaurantId: me.rid, tableId: t.id, guestCount: v.guestCount, waiterId: (await waiterFor(t.id)) ?? me.sub }).returning();
-  emit([room.team(me.rid), room.waiters(me.rid)], { type: 'table.updated', tableId: t.id });
+  const [ses] = await db.insert(s.sessions).values({ restaurantId: rid(c), tableId: t.id, guestCount: v.guestCount, waiterId: (await waiterFor(t.id)) ?? me.sub }).returning();
+  emit([room.team(rid(c)), room.waiters(rid(c))], { type: 'table.updated', tableId: t.id });
   return c.json(ses, 201);
 });
 
@@ -126,10 +138,10 @@ floor.post('/sessions', zValidator('json', openSessionInput), async (c) => {
 floor.post('/orders', zValidator('json', createOrderInput), async (c) => {
   const me = c.get('staff');
   const v = c.req.valid('json');
-  const [ses] = await db.select().from(s.sessions).where(eq(s.sessions.id, v.sessionId));
+  const [ses] = await db.select().from(s.sessions).where(and(eq(s.sessions.id, v.sessionId), eq(s.sessions.restaurantId, rid(c))));
   if (!ses) fail(404, 'Table is not open');
-  await assertTable(me, ses.tableId);
-  const res = await placeOrder(me.rid, v.sessionId, v.items, { staffId: me.sub });
+  await assertTable(c, ses.tableId);
+  const res = await placeOrder(rid(c), v.sessionId, v.items, { staffId: me.sub });
   return c.json({ orderId: res.order.id, items: res.items.length }, 201);
 });
 
@@ -145,7 +157,7 @@ floor.get('/orders', async (c) => {
     .innerJoin(s.orders, eq(s.orders.id, s.orderItems.orderId)).innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId))
     .innerJoin(s.tables, eq(s.tables.id, s.sessions.tableId)).innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId))
     .innerJoin(s.stations, eq(s.stations.id, s.orderItems.stationId)).leftJoin(s.staff, eq(s.staff.id, s.orderItems.claimedBy))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), ne(s.sessions.status, 'closed'), status ? eq(s.orderItems.status, status as any) : undefined))
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), ne(s.sessions.status, 'closed'), status ? eq(s.orderItems.status, status as any) : undefined))
     .orderBy(desc(s.orderItems.id)).limit(300);
   let list = rows;
   if (me.role === 'waiter') {
@@ -158,9 +170,9 @@ floor.get('/orders', async (c) => {
 floor.post('/items/:id/served', requireStaff('waiter', 'owner', 'manager', 'admin'), async (c) => {
   const me = c.get('staff');
   const [it] = await db.update(s.orderItems).set({ status: 'served', servedAt: new Date() })
-    .where(and(eq(s.orderItems.id, Number(c.req.param('id'))), eq(s.orderItems.restaurantId, me.rid), eq(s.orderItems.status, 'ready'))).returning();
+    .where(and(eq(s.orderItems.id, Number(c.req.param('id'))), eq(s.orderItems.restaurantId, rid(c)), eq(s.orderItems.status, 'ready'))).returning();
   if (!it) fail(409, 'This dish is not ready yet');
-  await notifyItem(me.rid, it.id);
+  await notifyItem(rid(c), it.id);
   return c.json({ ok: true });
 });
 
@@ -168,25 +180,25 @@ floor.post('/items/:id/served', requireStaff('waiter', 'owner', 'manager', 'admi
 floor.post('/items/:id/cancel', zValidator('json', z.object({ reason: z.string().max(120).default('') })), async (c) => {
   const me = c.get('staff');
   const id = Number(c.req.param('id'));
-  const [it] = await db.select().from(s.orderItems).where(and(eq(s.orderItems.id, id), eq(s.orderItems.restaurantId, me.rid)));
+  const [it] = await db.select().from(s.orderItems).where(and(eq(s.orderItems.id, id), eq(s.orderItems.restaurantId, rid(c))));
   if (!it) fail(404, 'Dish not found');
   if (me.role === 'chef') fail(403, 'Ask the manager to void dishes');
   if (me.role === 'waiter' && it.status !== 'waiting') fail(409, 'The kitchen has started this dish. Ask the manager to void it.');
   if (it.status === 'served' || it.status === 'cancelled') fail(409, 'This dish can no longer be cancelled');
   await db.update(s.orderItems).set({ status: 'cancelled' }).where(eq(s.orderItems.id, id));
-  await log(me.rid, 'void', `${me.name} cancelled a dish${c.req.valid('json').reason ? ' · ' + c.req.valid('json').reason : ''}`, me.sub);
-  await notifyItem(me.rid, id);
+  await log(rid(c), 'void', `${me.name} cancelled a dish${c.req.valid('json').reason ? ' · ' + c.req.valid('json').reason : ''}`, me.sub);
+  await notifyItem(rid(c), id);
   return c.json({ ok: true });
 });
 
 /** Bill preview for a table */
-floor.get('/sessions/:id/bill', async (c) => {
+floor.get('/sessions/:id/bill', requireFeature('billing'), async (c) => {
   const me = c.get('staff');
   if (!['owner', 'manager', 'waiter'].includes(me.role)) fail(403, 'Your role cannot see bills');
-  const [ses] = await db.select().from(s.sessions).where(and(eq(s.sessions.id, Number(c.req.param('id'))), eq(s.sessions.restaurantId, me.rid)));
+  const [ses] = await db.select().from(s.sessions).where(and(eq(s.sessions.id, Number(c.req.param('id'))), eq(s.sessions.restaurantId, rid(c))));
   if (!ses) fail(404, 'Not found');
-  await assertTable(me, ses.tableId);
-  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, me.rid));
+  await assertTable(c, ses.tableId);
+  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
   const lines = await db.select({ name: s.dishes.name, qty: dsql<number>`sum(${s.orderItems.qty})::int`, unitPrice: s.orderItems.unitPrice })
     .from(s.orderItems).innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId))
     .where(and(eq(s.orderItems.sessionId, ses.id), ne(s.orderItems.status, 'cancelled'))).groupBy(s.dishes.name, s.orderItems.unitPrice);
@@ -194,33 +206,33 @@ floor.get('/sessions/:id/bill', async (c) => {
 });
 
 /** Take payment and free the table */
-floor.post('/sessions/:id/pay', requireStaff('owner', 'manager', 'waiter'), zValidator('json', z.object({ method: z.enum(['cash', 'upi', 'card']), discount: z.number().int().min(0).default(0) })), async (c) => {
+floor.post('/sessions/:id/pay', requireStaff('owner', 'manager', 'waiter'), requireFeature('billing'), zValidator('json', z.object({ method: z.enum(['cash', 'upi', 'card']), discount: z.number().int().min(0).default(0) })), async (c) => {
   const me = c.get('staff');
   const v = c.req.valid('json');
-  const [ses] = await db.select().from(s.sessions).where(and(eq(s.sessions.id, Number(c.req.param('id'))), eq(s.sessions.restaurantId, me.rid)));
+  const [ses] = await db.select().from(s.sessions).where(and(eq(s.sessions.id, Number(c.req.param('id'))), eq(s.sessions.restaurantId, rid(c))));
   if (!ses || ses.status === 'closed') fail(404, 'This table is already closed');
-  const t = await assertTable(me, ses.tableId);
+  const t = await assertTable(c, ses.tableId);
   if (me.role === 'waiter' && v.discount) fail(403, 'Only the manager can give a discount');
   const [busy] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orderItems).where(and(eq(s.orderItems.sessionId, ses.id), inArray(s.orderItems.status, ['cooking'])));
   if (busy.n) fail(409, `${busy.n} dish${busy.n > 1 ? 'es are' : ' is'} still cooking`);
-  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, me.rid));
+  const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
   const tot = await sessionTotals(ses.id, r.taxPercent);
   const total = Math.max(0, tot.total - v.discount);
-  await db.insert(s.bills).values({ restaurantId: me.rid, sessionId: ses.id, subtotal: tot.subtotal, tax: tot.tax, discount: v.discount, total, method: v.method, staffId: me.sub });
+  await db.insert(s.bills).values({ restaurantId: rid(c), sessionId: ses.id, subtotal: tot.subtotal, tax: tot.tax, discount: v.discount, total, method: v.method, staffId: me.sub });
   await db.update(s.orderItems).set({ status: 'cancelled' }).where(and(eq(s.orderItems.sessionId, ses.id), eq(s.orderItems.status, 'waiting')));
   await db.update(s.sessions).set({ status: 'closed', closedAt: new Date() }).where(eq(s.sessions.id, ses.id));
   await db.update(s.tasks).set({ status: 'done', doneAt: new Date() }).where(and(eq(s.tasks.sessionId, ses.id), ne(s.tasks.status, 'done')));
-  await log(me.rid, 'bill', `${t.code} paid by ${v.method.toUpperCase()}`, me.sub);
-  emit([room.team(me.rid), room.waiters(me.rid), room.session(ses.id)], { type: 'table.updated', tableId: t.id });
+  await log(rid(c), 'bill', `${t.code} paid by ${v.method.toUpperCase()}`, me.sub);
+  emit([room.team(rid(c)), room.waiters(rid(c)), room.session(ses.id)], { type: 'table.updated', tableId: t.id });
   return c.json({ total });
 });
 
 /** Recent bills (billing page) */
-floor.get('/bills', requireStaff('owner', 'manager'), async (c) => {
+floor.get('/bills', requireStaff('owner', 'manager'), requireFeature('billing'), async (c) => {
   const me = c.get('staff');
   const rows = await db.select({ id: s.bills.id, table: s.tables.code, total: s.bills.total, subtotal: s.bills.subtotal, tax: s.bills.tax, discount: s.bills.discount, method: s.bills.method, paidAt: s.bills.paidAt, guests: s.sessions.guestCount })
     .from(s.bills).innerJoin(s.sessions, eq(s.sessions.id, s.bills.sessionId)).innerJoin(s.tables, eq(s.tables.id, s.sessions.tableId))
-    .where(eq(s.bills.restaurantId, me.rid)).orderBy(desc(s.bills.paidAt)).limit(100);
+    .where(eq(s.bills.restaurantId, rid(c))).orderBy(desc(s.bills.paidAt)).limit(100);
   return c.json(rows);
 });
 

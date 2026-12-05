@@ -48,7 +48,7 @@ export function Login() {
     };
     if (mode === 'email') return <MEmail role={role.toLowerCase() as Role} onBack={() => setMode(null)} onStaff={() => setMode('pin')} submit={(e, p) => phoneSignIn('email', e, p)} />;
     if (mode === 'pin') return <MPin onBack={() => setMode(null)} onManager={() => { setRole('Manager'); setMode('email'); }} submit={(ph, pin) => phoneSignIn('pin', ph, pin)} />;
-    return <MWelcome onRole={(r) => { setRole(r[0].toUpperCase() + r.slice(1)); setMode('email'); }} onStaff={() => setMode('pin')} onSignup={() => nav({ to: '/signup' })} />;
+    return <MWelcome onRole={(r) => { setRole(r[0].toUpperCase() + r.slice(1)); setMode('email'); }} onStaff={() => setMode('pin')} />;
   }
   if (!mode) return (
     <Split>
@@ -57,7 +57,6 @@ export function Login() {
         {['Owner', 'Manager', 'Admin'].map((r) => <button key={r} onClick={() => { setRole(r); setMode('email'); }}><span className="flex-1 min-w-0">{r}</span><Icon name="chev" size={16} /></button>)}
         <button onClick={() => { setRole('Staff'); setMode('pin'); }}><span className="flex-1 min-w-0">Staff <span className="text-dim font-medium">· waiter or chef</span></span><Icon name="chev" size={16} /></button>
       </div>
-      <div className="text-muted text-[12.5px]">New restaurant? <Link to="/signup" className="text-blue font-semibold">Create an account</Link></div>
     </Split>
   );
   return (

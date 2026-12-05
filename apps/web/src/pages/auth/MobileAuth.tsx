@@ -26,10 +26,9 @@ const Err = ({ text }: { text: string }) => (text ? <div className="text-red tex
 const ROLES: [string, string, Role | null][] = [['Owner', 'crown', 'owner'], ['Manager', 'dash', 'manager'], ['Admin', 'shield', 'admin'], ['Staff', 'staff', null]];
 
 /** Choose role: Owner / Manager / Admin sign in with email, Staff with phone + PIN. */
-export function MWelcome({ onRole, onStaff, onSignup }: { onRole: (r: Role) => void; onStaff: () => void; onSignup: () => void }) {
+export function MWelcome({ onRole, onStaff }: { onRole: (r: Role) => void; onStaff: () => void }) {
   return (
-    <Page left={<span className="font-brand font-bold in-[.top]:text-[22px] text-[20px]!">DineOS</span>} title="Sign in" sub="Spice Garden · FC Road, Pune" subColor="var(--color-blue)"
-      footer={<div className="text-center text-[14px] text-[#b3b3b3] [&_button]:border-0 [&_button]:bg-transparent [&_button]:p-0 [&_button]:text-[#f5f5f5] [&_button]:font-bold [&_button]:text-[14px] [&_button]:min-h-11 [&_button]:min-w-11 mt-0">New restaurant? <button onClick={onSignup}>Create account</button></div>}>
+    <Page left={<span className="font-brand font-bold in-[.top]:text-[22px] text-[20px]!">DineOS</span>} title="Sign in" sub="Spice Garden · FC Road, Pune" subColor="var(--color-blue)">
       <div className="[&_a]:flex [&_a]:items-center [&_a]:gap-3.5 [&_a]:py-4 [&_a]:px-0 [&_a]:border-0 [&_a]:border-b [&_a]:border-b-line [&_a]:bg-transparent [&_a]:w-full [&_a]:text-left [&_a]:text-[16px] [&_a]:font-semibold [&_button]:flex [&_button]:items-center [&_button]:gap-3.5 [&_button]:py-4 [&_button]:px-0 [&_button]:border-0 [&_button]:border-b [&_button]:border-b-line [&_button]:bg-transparent [&_button]:w-full [&_button]:text-left [&_button]:text-[16px] [&_button]:font-semibold [&>*]:stagger mt-5">
         {ROLES.map(([label, icon, role]) => (
           <button key={label} className="flex items-center gap-3.5 py-4 px-0 border-0 border-b border-b-[#1c1c20] bg-transparent w-full text-left text-[#f5f5f5] text-[16px] font-semibold [&>span:first-child]:w-11 [&>span:first-child]:h-11 [&>span:first-child]:rounded-[22px] [&>span:first-child]:bg-[#232327] [&>span:first-child]:flex [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:flex-none" onClick={() => (role ? onRole(role) : onStaff())}>

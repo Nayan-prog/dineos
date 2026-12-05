@@ -52,7 +52,16 @@ pnpm start                    # scan the QR with Expo Go (phone and laptop on th
 The app is on Expo SDK 58. If your Expo Go asks for another SDK, run `npx expo install --fix` in `apps/mobile`.
 For the table QR codes to open on phones, set `PUBLIC_WEB_URL=http://<laptop IP>:5173` in `.env`.
 
-## 4. Check it works
+## 4. Many restaurants (multi-tenant)
+
+One database serves many restaurants; each opens on its own address: `<slug>-dineos.scaleagee.com` (the old `dineos.scaleagee.com` is the "demo" restaurant). Set `TENANT_SUFFIX` and `LEGACY_HOST` in `.env`.
+Locally use `TENANT_SUFFIX=-dineos.localhost` and open http://demo-dineos.localhost:5173 or http://xyz-dineos.localhost:5173 (plain http://localhost:5173 also opens demo after `pnpm db:seed`).
+
+- New database: `pnpm db:push` then `pnpm db:seed` (restaurants "demo" and "xyz").
+- **Existing database** (before this change): run `pnpm db:tenants` first, then `pnpm db:push`. It is safe to run twice.
+- nginx needs `proxy_set_header Host $host;` on `/api/` and `/ws` (see `deploy/nginx.conf`).
+
+## 5. Check it works
 
 ```bash
 pnpm --filter @dineos/api test:flow   # with pnpm dev running and a fresh seed: 34 end-to-end checks

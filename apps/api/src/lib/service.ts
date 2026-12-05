@@ -40,7 +40,7 @@ export async function placeOrder(rid: number, sessionId: number, items: OrderIte
     const d = byId.get(i.dishId)!;
     return { restaurantId: rid, orderId: order.id, sessionId, dishId: d.id, stationId: d.stationId, qty: i.qty, guestNo: i.guestNo, spice: i.spice ?? null, options: i.options, note: i.note, unitPrice: d.price };
   })).returning();
-  const [t] = await db.select({ code: s.tables.code }).from(s.tables).where(eq(s.tables.id, ses!.tableId));
+  const [t] = await db.select({ code: s.tables.code }).from(s.tables).where(and(eq(s.tables.id, ses!.tableId), eq(s.tables.restaurantId, rid)));
   await log(rid, 'order', `${t.code} placed an order · ${rows.length} item${rows.length > 1 ? 's' : ''}`, by.staffId);
   const stations = [...new Set(rows.map((r) => r.stationId))];
   emit([room.team(rid), room.session(sessionId), room.waiters(rid), ...stations.map((x) => room.station(rid, x))], { type: 'order.created', orderId: order.id, tableId: ses!.tableId });
@@ -62,7 +62,7 @@ export async function claimItems(rid: number, chef: { id: number; stationId: num
       for update skip locked`;
     if (got.length < itemIds.length) fail(409, 'Another chef already took this dish');
     if (chef.stationId && got.some((g) => g.station_id !== chef.stationId)) fail(403, 'This dish belongs to another station');
-    await tx`update order_items set status = 'cooking', claimed_by = ${chef.id}, claimed_at = now() where id = any(${itemIds})`;
+    await tx`update order_items set status = 'cooking', claimed_by = ${chef.id}, claimed_at = now() where id = any(${itemIds}) and restaurant_id = ${rid}`;
     return got;
   }).then(async (got) => {
     for (const g of got) await notifyItem(rid, g.id);
@@ -72,16 +72,17 @@ export async function claimItems(rid: number, chef: { id: number; stationId: num
 
 export async function notifyItem(rid: number, itemId: number) {
   const [it] = await db.select({ id: s.orderItems.id, status: s.orderItems.status, stationId: s.orderItems.stationId, sessionId: s.orderItems.sessionId, tableId: s.sessions.tableId })
-    .from(s.orderItems).innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(eq(s.orderItems.id, itemId));
+    .from(s.orderItems).innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.id, itemId), eq(s.orderItems.restaurantId, rid)));
   if (!it) return;
   emit([room.team(rid), room.station(rid, it.stationId), room.session(it.sessionId), room.waiters(rid)], { type: 'item.updated', itemId, status: it.status, tableId: it.tableId, stationId: it.stationId });
 }
 
 /** Create (or extend) an alert for a table. It goes to the table's waiter first; the escalation loop passes it on. */
 export async function raiseTask(rid: number, tableId: number, sessionId: number | null, kind: 'food_ready' | 'call' | 'bill', detail: string) {
-  const [t] = await db.select().from(s.tables).where(eq(s.tables.id, tableId));
+  const [t] = await db.select().from(s.tables).where(and(eq(s.tables.id, tableId), eq(s.tables.restaurantId, rid)));
+  if (!t) fail(404, 'Table not found');
   const waiterId = await waiterFor(tableId);
-  const [open] = await db.select().from(s.tasks).where(and(eq(s.tasks.tableId, tableId), eq(s.tasks.kind, kind), eq(s.tasks.status, 'open')));
+  const [open] = await db.select().from(s.tasks).where(and(eq(s.tasks.restaurantId, rid), eq(s.tasks.tableId, tableId), eq(s.tasks.kind, kind), eq(s.tasks.status, 'open')));
   let task;
   if (open && kind === 'food_ready') {
     [task] = await db.update(s.tasks).set({ detail: open.detail + ', ' + detail }).where(eq(s.tasks.id, open.id)).returning();
@@ -93,7 +94,7 @@ export async function raiseTask(rid: number, tableId: number, sessionId: number 
       const [w] = await db.select({ onBreak: s.staff.onBreak, onDuty: s.staff.onDuty }).from(s.staff).where(eq(s.staff.id, waiterId));
       if (w?.onBreak || !w?.onDuty) level = 1; // owner is away: go straight to the area
     } else level = 1;
-    [task] = await db.insert(s.tasks).values({ restaurantId: rid, tableId, sessionId, areaId: t.areaId, kind, detail, assignedTo: waiterId, level, escalatedAt: level ? new Date() : null }).returning();
+    [task] = await db.insert(s.tasks).values({ restaurantId: rid, tableId, sessionId, areaId: t!.areaId, kind, detail, assignedTo: waiterId, level, escalatedAt: level ? new Date() : null }).returning();
   }
   emit([room.waiters(rid), room.team(rid)], { type: 'task.updated', taskId: task.id, status: task.status, level: task.level });
   return task;

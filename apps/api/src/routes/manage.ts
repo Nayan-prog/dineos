@@ -7,6 +7,7 @@ import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { fail, log } from '../lib/service.js';
 import { out } from '../lib/util.js';
+import { requireFeature, rid } from '../lib/tenant.js';
 
 /** Manager team: dashboard, analytics, menu editing. Money is stripped for Admin by out(). */
 export const manage = new Hono();
@@ -24,31 +25,31 @@ manage.get('/dashboard', async (c) => {
   // comparison window: same weekday last week for "today", otherwise the N days before
   const prevSince = days === 1 ? new Date(today.getTime() - 7 * 86400000) : new Date(since.getTime() - days * 86400000);
   const prevUntil = days === 1 ? new Date(prevSince.getTime() + 86400000) : since;
-  const [rev] = await db.select({ revenue: dsql<number>`coalesce(sum(${s.bills.total}),0)::int`, bills: dsql<number>`count(*)::int` }).from(s.bills).where(and(eq(s.bills.restaurantId, me.rid), gte(s.bills.paidAt, since)));
-  const [ord] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orders).where(and(eq(s.orders.restaurantId, me.rid), gte(s.orders.createdAt, since)));
+  const [rev] = await db.select({ revenue: dsql<number>`coalesce(sum(${s.bills.total}),0)::int`, bills: dsql<number>`count(*)::int` }).from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, since)));
+  const [ord] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orders).where(and(eq(s.orders.restaurantId, rid(c)), gte(s.orders.createdAt, since)));
   const [prep] = await db.select({ m: dsql<number>`coalesce(avg(extract(epoch from (${s.orderItems.readyAt} - ${s.orderItems.createdAt})) / 60), 0)::float` })
-    .from(s.orderItems).where(and(eq(s.orderItems.restaurantId, me.rid), gte(s.orderItems.createdAt, since), dsql`${s.orderItems.readyAt} is not null`));
-  const tables = await db.select({ id: s.tables.id }).from(s.tables).where(and(eq(s.tables.restaurantId, me.rid), eq(s.tables.active, true)));
-  const open = await db.select({ id: s.sessions.id }).from(s.sessions).where(and(eq(s.sessions.restaurantId, me.rid), ne(s.sessions.status, 'closed')));
+    .from(s.orderItems).where(and(eq(s.orderItems.restaurantId, rid(c)), gte(s.orderItems.createdAt, since), dsql`${s.orderItems.readyAt} is not null`));
+  const tables = await db.select({ id: s.tables.id }).from(s.tables).where(and(eq(s.tables.restaurantId, rid(c)), eq(s.tables.active, true)));
+  const open = await db.select({ id: s.sessions.id }).from(s.sessions).where(and(eq(s.sessions.restaurantId, rid(c)), ne(s.sessions.status, 'closed')));
   const pipeline = await db.select({ status: s.orderItems.status, n: dsql<number>`count(*)::int` }).from(s.orderItems)
-    .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.restaurantId, me.rid), ne(s.sessions.status, 'closed'))).groupBy(s.orderItems.status);
+    .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.restaurantId, rid(c)), ne(s.sessions.status, 'closed'))).groupBy(s.orderItems.status);
   const dishes = await db.select({
     name: s.dishes.name, veg: s.dishes.veg, station: s.stations.name,
     total: dsql<number>`sum(${s.orderItems.qty})::int`,
     done: dsql<number>`sum(${s.orderItems.qty}) filter (where ${s.orderItems.status} in ('ready','served'))::int`,
     cooking: dsql<number>`coalesce(sum(${s.orderItems.qty}) filter (where ${s.orderItems.status} = 'cooking'),0)::int`,
   }).from(s.orderItems).innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId)).innerJoin(s.stations, eq(s.stations.id, s.dishes.stationId))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), gte(s.orderItems.createdAt, since), ne(s.orderItems.status, 'cancelled')))
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), gte(s.orderItems.createdAt, since), ne(s.orderItems.status, 'cancelled')))
     .groupBy(s.dishes.name, s.dishes.veg, s.stations.name).orderBy(dsql`sum(${s.orderItems.qty}) desc`).limit(6);
   const chefs = await db.select({
     id: s.staff.id, name: s.staff.name, station: s.stations.name, stationId: s.staff.stationId, maxParallel: s.staff.maxParallel, onBreak: s.staff.onBreak,
     done: dsql<number>`(select count(*) from order_items oi where oi.claimed_by = ${s.staff.id} and oi.ready_at >= ${since.toISOString()}::timestamptz)::int`,
     cooking: dsql<number>`(select count(*) from order_items oi where oi.claimed_by = ${s.staff.id} and oi.status = 'cooking')::int`,
     avg: dsql<number>`(select coalesce(avg(extract(epoch from (oi.ready_at - oi.claimed_at))/60),0) from order_items oi where oi.claimed_by = ${s.staff.id} and oi.ready_at >= ${since.toISOString()}::timestamptz)::float`,
-  }).from(s.staff).innerJoin(s.stations, eq(s.stations.id, s.staff.stationId)).where(and(eq(s.staff.restaurantId, me.rid), eq(s.staff.role, 'chef'), eq(s.staff.active, true))).orderBy(asc(s.stations.id));
+  }).from(s.staff).innerJoin(s.stations, eq(s.stations.id, s.staff.stationId)).where(and(eq(s.staff.restaurantId, rid(c)), eq(s.staff.role, 'chef'), eq(s.staff.active, true))).orderBy(asc(s.stations.id));
   const queues = await db.select({ stationId: s.orderItems.stationId, n: dsql<number>`count(*)::int` }).from(s.orderItems)
-    .where(and(eq(s.orderItems.restaurantId, me.rid), eq(s.orderItems.status, 'waiting'))).groupBy(s.orderItems.stationId);
-  const stationRows = await db.select({ id: s.stations.id, name: s.stations.name }).from(s.stations).where(eq(s.stations.restaurantId, me.rid)).orderBy(asc(s.stations.id));
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), eq(s.orderItems.status, 'waiting'))).groupBy(s.orderItems.stationId);
+  const stationRows = await db.select({ id: s.stations.id, name: s.stations.name }).from(s.stations).where(eq(s.stations.restaurantId, rid(c))).orderBy(asc(s.stations.id));
   const liveItems = await db.select({
     stationId: s.orderItems.stationId, status: s.orderItems.status, qty: s.orderItems.qty, remake: s.orderItems.remake, createdAt: s.orderItems.createdAt,
     name: s.dishes.name, prep: s.dishes.prepMinutes, table: s.tables.code,
@@ -56,9 +57,9 @@ manage.get('/dashboard', async (c) => {
     .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId))
     .innerJoin(s.tables, eq(s.tables.id, s.sessions.tableId))
     .innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), ne(s.sessions.status, 'closed'), inArray(s.orderItems.status, ['waiting', 'cooking', 'ready'])));
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), ne(s.sessions.status, 'closed'), inArray(s.orderItems.status, ['waiting', 'cooking', 'ready'])));
   const chefRows = await db.select({ stationId: s.staff.stationId, onDuty: s.staff.onDuty, onBreak: s.staff.onBreak }).from(s.staff)
-    .where(and(eq(s.staff.restaurantId, me.rid), eq(s.staff.role, 'chef'), eq(s.staff.active, true)));
+    .where(and(eq(s.staff.restaurantId, rid(c)), eq(s.staff.role, 'chef'), eq(s.staff.active, true)));
   const nowMs = Date.now();
   const ageMin = (t: Date) => Math.max(0, Math.floor((nowMs - t.getTime()) / 60000));
   const stationQueues = stationRows.map((st) => {
@@ -81,23 +82,23 @@ manage.get('/dashboard', async (c) => {
       next,
     };
   });
-  const alerts = await db.select({ n: dsql<number>`count(*)::int` }).from(s.tasks).where(and(eq(s.tasks.restaurantId, me.rid), eq(s.tasks.status, 'open'), eq(s.tasks.level, 2)));
+  const alerts = await db.select({ n: dsql<number>`count(*)::int` }).from(s.tasks).where(and(eq(s.tasks.restaurantId, rid(c)), eq(s.tasks.status, 'open'), eq(s.tasks.level, 2)));
   const hourly = await db.select({ h: dsql<number>`extract(hour from ${s.bills.paidAt})::int`, revenue: dsql<number>`sum(${s.bills.total})::int` })
-    .from(s.bills).where(and(eq(s.bills.restaurantId, me.rid), gte(s.bills.paidAt, since))).groupBy(dsql`1`).orderBy(dsql`1`);
+    .from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, since))).groupBy(dsql`1`).orderBy(dsql`1`);
   // extras for the phone dashboard (no money; the revenue change is added only for roles that may see money)
-  const [prevOrd] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orders).where(and(eq(s.orders.restaurantId, me.rid), gte(s.orders.createdAt, prevSince), dsql`${s.orders.createdAt} < ${prevUntil.toISOString()}::timestamptz`));
-  const [prevRev] = me.role === 'admin' ? [{ revenue: 0 }] : await db.select({ revenue: dsql<number>`coalesce(sum(${s.bills.total}),0)::int` }).from(s.bills).where(and(eq(s.bills.restaurantId, me.rid), gte(s.bills.paidAt, prevSince), dsql`${s.bills.paidAt} < ${prevUntil.toISOString()}::timestamptz`));
+  const [prevOrd] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orders).where(and(eq(s.orders.restaurantId, rid(c)), gte(s.orders.createdAt, prevSince), dsql`${s.orders.createdAt} < ${prevUntil.toISOString()}::timestamptz`));
+  const [prevRev] = me.role === 'admin' ? [{ revenue: 0 }] : await db.select({ revenue: dsql<number>`coalesce(sum(${s.bills.total}),0)::int` }).from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, prevSince), dsql`${s.bills.paidAt} < ${prevUntil.toISOString()}::timestamptz`));
   const [openOrd] = await db.select({ n: dsql<number>`count(distinct ${s.orderItems.orderId})::int` }).from(s.orderItems)
-    .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.restaurantId, me.rid), ne(s.sessions.status, 'closed'), inArray(s.orderItems.status, ['waiting', 'cooking', 'ready'])));
+    .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).where(and(eq(s.orderItems.restaurantId, rid(c)), ne(s.sessions.status, 'closed'), inArray(s.orderItems.status, ['waiting', 'cooking', 'ready'])));
   const [target] = await db.select({ m: dsql<number>`coalesce(avg(${s.dishes.prepMinutes}),0)::float` }).from(s.orderItems).innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), gte(s.orderItems.createdAt, since)));
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), gte(s.orderItems.createdAt, since)));
   const [billed] = await db.select({ n: dsql<number>`count(*)::int` }).from(s.orderItems).innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), eq(s.sessions.status, 'closed'), eq(s.orderItems.status, 'served'), gte(s.orderItems.createdAt, since)));
-  const [seatRow] = await db.select({ seats: dsql<number>`coalesce(sum(${s.tables.seats}),0)::int` }).from(s.tables).where(and(eq(s.tables.restaurantId, me.rid), eq(s.tables.active, true)));
-  const [guestRow] = await db.select({ guests: dsql<number>`coalesce(sum(${s.sessions.guestCount}),0)::int` }).from(s.sessions).where(and(eq(s.sessions.restaurantId, me.rid), ne(s.sessions.status, 'closed')));
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), eq(s.sessions.status, 'closed'), eq(s.orderItems.status, 'served'), gte(s.orderItems.createdAt, since)));
+  const [seatRow] = await db.select({ seats: dsql<number>`coalesce(sum(${s.tables.seats}),0)::int` }).from(s.tables).where(and(eq(s.tables.restaurantId, rid(c)), eq(s.tables.active, true)));
+  const [guestRow] = await db.select({ guests: dsql<number>`coalesce(sum(${s.sessions.guestCount}),0)::int` }).from(s.sessions).where(and(eq(s.sessions.restaurantId, rid(c)), ne(s.sessions.status, 'closed')));
   const lateByTable = new Map<string, number>();
   for (const i of liveItems) if ((i.status === 'waiting' || i.status === 'cooking') && ageMin(i.createdAt) > i.prep) lateByTable.set(i.table, Math.max(lateByTable.get(i.table) ?? 0, ageMin(i.createdAt)));
-  const soldOut = await db.select({ name: s.dishes.name }).from(s.dishes).where(and(eq(s.dishes.restaurantId, me.rid), eq(s.dishes.available, false))).limit(2);
+  const soldOut = await db.select({ name: s.dishes.name }).from(s.dishes).where(and(eq(s.dishes.restaurantId, rid(c)), eq(s.dishes.available, false))).limit(2);
   const loadByStation = stationRows.map((st) => {
     const here = chefs.filter((ch) => ch.stationId === st.id && !ch.onBreak);
     const cap = here.reduce((a, ch) => a + ch.maxParallel, 0);
@@ -122,32 +123,39 @@ manage.get('/dashboard', async (c) => {
   });
 });
 
-manage.get('/analytics', async (c) => {
+manage.get('/analytics', requireFeature('analytics'), async (c) => {
   const me = c.get('staff');
   const since = new Date(Date.now() - 7 * 86400000);
   const days = await db.select({ day: dsql<string>`to_char(${s.bills.paidAt}, 'Dy DD')`, d: dsql<string>`date(${s.bills.paidAt})`, revenue: dsql<number>`sum(${s.bills.total})::int`, bills: dsql<number>`count(*)::int` })
-    .from(s.bills).where(and(eq(s.bills.restaurantId, me.rid), gte(s.bills.paidAt, since))).groupBy(dsql`1`, dsql`2`).orderBy(dsql`2`);
+    .from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, since))).groupBy(dsql`1`, dsql`2`).orderBy(dsql`2`);
   const top = await db.select({ name: s.dishes.name, qty: dsql<number>`sum(${s.orderItems.qty})::int`, revenue: dsql<number>`sum(${s.orderItems.qty} * ${s.orderItems.unitPrice})::int` })
     .from(s.orderItems).innerJoin(s.dishes, eq(s.dishes.id, s.orderItems.dishId))
-    .where(and(eq(s.orderItems.restaurantId, me.rid), gte(s.orderItems.createdAt, since), ne(s.orderItems.status, 'cancelled'))).groupBy(s.dishes.name).orderBy(dsql`2 desc`).limit(10);
+    .where(and(eq(s.orderItems.restaurantId, rid(c)), gte(s.orderItems.createdAt, since), ne(s.orderItems.status, 'cancelled'))).groupBy(s.dishes.name).orderBy(dsql`2 desc`).limit(10);
   const methods = await db.select({ method: s.bills.method, revenue: dsql<number>`sum(${s.bills.total})::int`, n: dsql<number>`count(*)::int` })
-    .from(s.bills).where(and(eq(s.bills.restaurantId, me.rid), gte(s.bills.paidAt, since))).groupBy(s.bills.method);
+    .from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, since))).groupBy(s.bills.method);
   return out(c, { days, top, methods });
 });
 
 // ---------------- menu editing ----------------
-manage.get('/categories', async (c) => c.json(await db.select().from(s.categories).where(eq(s.categories.restaurantId, c.get('staff').rid)).orderBy(asc(s.categories.sort))));
+manage.get('/categories', async (c) => c.json(await db.select().from(s.categories).where(eq(s.categories.restaurantId, rid(c))).orderBy(asc(s.categories.sort))));
 
 manage.post('/categories', zValidator('json', z.object({ name: z.string().min(1).max(40) })), async (c) => {
-  const [x] = await db.insert(s.categories).values({ restaurantId: c.get('staff').rid, name: c.req.valid('json').name, sort: 99 }).returning();
+  const [x] = await db.insert(s.categories).values({ restaurantId: rid(c), name: c.req.valid('json').name, sort: 99 }).returning();
   return c.json(x, 201);
 });
+
+/** A category or station id from the request must belong to this restaurant. */
+async function ownCategoryStation(c: any, v: { categoryId?: number; stationId?: number }) {
+  if (v.categoryId) { const [x] = await db.select({ id: s.categories.id }).from(s.categories).where(and(eq(s.categories.id, v.categoryId), eq(s.categories.restaurantId, rid(c)))); if (!x) fail(404, 'Category not found'); }
+  if (v.stationId) { const [x] = await db.select({ id: s.stations.id }).from(s.stations).where(and(eq(s.stations.id, v.stationId), eq(s.stations.restaurantId, rid(c)))); if (!x) fail(404, 'Station not found'); }
+}
 
 manage.post('/dishes', zValidator('json', dishInput), async (c) => {
   const me = c.get('staff');
   if (me.role === 'admin') fail(403, 'Ask the owner or manager to set prices for new dishes');
-  const [d] = await db.insert(s.dishes).values({ ...c.req.valid('json'), restaurantId: me.rid }).returning();
-  await log(me.rid, 'menu', `${d.name} added to the menu`, me.sub);
+  await ownCategoryStation(c, c.req.valid('json'));
+  const [d] = await db.insert(s.dishes).values({ ...c.req.valid('json'), restaurantId: rid(c) }).returning();
+  await log(rid(c), 'menu', `${d.name} added to the menu`, me.sub);
   return c.json(d, 201);
 });
 
@@ -155,7 +163,8 @@ manage.patch('/dishes/:id', zValidator('json', dishInput.partial()), async (c) =
   const me = c.get('staff');
   const v = c.req.valid('json');
   if (me.role === 'admin' && v.price !== undefined) fail(403, 'Only the owner or manager can change prices');
-  const [d] = await db.update(s.dishes).set(v).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, me.rid))).returning();
+  await ownCategoryStation(c, v);
+  const [d] = await db.update(s.dishes).set(v).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, rid(c)))).returning();
   if (!d) fail(404, 'Dish not found');
   return out(c, d);
 });
@@ -163,7 +172,7 @@ manage.patch('/dishes/:id', zValidator('json', dishInput.partial()), async (c) =
 manage.get('/customers', async (c) => {
   const me = c.get('staff');
   const rows = await db.select({ id: s.customers.id, name: s.customers.name, phone: s.customers.phone, visits: s.customers.visits,
-    spend: dsql<number>`coalesce((select sum(b.total) from bills b join table_sessions ts on ts.id = b.session_id where ts.customer_id = ${s.customers.id} and ts.restaurant_id = ${me.rid}),0)::int` })
-    .from(s.customers).where(inArray(s.customers.id, db.select({ id: s.sessions.customerId }).from(s.sessions).where(eq(s.sessions.restaurantId, me.rid)) as any)).orderBy(desc(s.customers.visits)).limit(100);
+    spend: dsql<number>`coalesce((select sum(b.total) from bills b join table_sessions ts on ts.id = b.session_id where ts.customer_id = ${s.customers.id} and ts.restaurant_id = ${rid(c)}),0)::int` })
+    .from(s.customers).where(inArray(s.customers.id, db.select({ id: s.sessions.customerId }).from(s.sessions).where(eq(s.sessions.restaurantId, rid(c))) as any)).orderBy(desc(s.customers.visits)).limit(100);
   return out(c, rows);
 });
