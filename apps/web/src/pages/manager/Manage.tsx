@@ -138,8 +138,9 @@ export function Shifts() {
   const dash = useQuery({ queryKey: ['dashboard', 1], queryFn: () => api('/manage/dashboard?days=1'), enabled: mobile });
   const [sections, setSections] = useState<any | null>(null);
   const act = useAct();
-  const [rules, setRules] = useState<{ areaSecs: number; managerSecs: number } | null>(null);
-  useEffect(() => { if (data && !rules) setRules(data.rules); }, [data]);
+  // the alert rules come straight from the staff data; `edited` holds the values the manager has just changed (no effect needed to copy them over)
+  const [edited, setRules] = useState<{ areaSecs: number; managerSecs: number } | null>(null);
+  const rules: { areaSecs: number; managerSecs: number } | null = edited ?? data?.rules ?? null;
   if (!data || !rules) return <Loading />;
   const chefs = data.staff.filter((p: any) => p.role === 'chef');
   const waiters = data.staff.filter((p: any) => p.role === 'waiter');
