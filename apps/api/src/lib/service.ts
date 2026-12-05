@@ -4,7 +4,7 @@ import { db, sql, schema as s } from '../db/client.js';
 import { emit, room } from './live.js';
 import type { OrderItemInput } from '@dineos/shared';
 
-export const fail = (status: 400 | 403 | 404 | 409, message: string): never => { throw new HTTPException(status, { message }); };
+export const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string): never => { throw new HTTPException(status, { message }); };
 
 export async function log(rid: number, kind: string, text: string, staffId?: number) {
   await db.insert(s.activity).values({ restaurantId: rid, kind, text, staffId: staffId ?? null });

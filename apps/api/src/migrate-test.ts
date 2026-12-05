@@ -37,6 +37,10 @@ try {
   await visit(both, B, tB, 5); await visit(both, A, tA, 3); await visit(both, B, tB, 1);
   const onlyA = await cust('9100000002', 'OnlyDemo'); await visit(onlyA, A, tA, 2);
   const none = await cust('9100000003', 'NoVisits');
+  // Phase 1 pointed the product address at demo; Phase 2 takes it back (the plain localhost mapping stays)
+  const PRODUCT = (process.env.PRODUCT_HOST ?? 'dineos.scaleagee.com').toLowerCase();
+  await sql`insert into tenant_domains (domain, restaurant_id) values (${PRODUCT}, ${A}) on conflict do nothing`;
+  await sql`insert into tenant_domains (domain, restaurant_id) values ('localhost', ${A}) on conflict do nothing`;
   await sql`insert into otps (phone, code, expires_at) values ('9100000001', '111111', now() + interval '5 minutes')`;
 
   const run = () => spawnSync('pnpm', ['--filter', '@dineos/api', 'db:tenants'], { env: { ...process.env, DATABASE_URL: withDb(COPY) }, encoding: 'utf8', shell: true });
@@ -56,6 +60,8 @@ try {
   ok(otps === 0, 'old one-time codes are deleted');
   await sql`insert into customers (restaurant_id, phone) values (${A}, '9100000002')`.then(() => ok(false, 'phone is unique per restaurant'), () => ok(true, 'phone is unique per restaurant'));
   await sql`insert into customers (restaurant_id, phone) values (${B}, '9100000002')`.then(() => ok(true, 'the same phone is allowed at another restaurant'), () => ok(false, 'the same phone is allowed at another restaurant'));
+  const doms = (await sql<{ domain: string }[]>`select domain from tenant_domains`).map((d) => d.domain);
+  ok(!doms.includes(PRODUCT) && doms.includes('localhost'), 'the product address is no longer mapped to a restaurant; the localhost mapping stays');
   const before = JSON.stringify(await sql`select id, restaurant_id, phone, visits from customers order by id`);
   const second = run();
   ok(second.status === 0 && JSON.stringify(await sql`select id, restaurant_id, phone, visits from customers order by id`) === before, 'running the migration again changes nothing');

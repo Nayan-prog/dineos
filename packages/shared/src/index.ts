@@ -114,3 +114,4 @@ export const rupees = (paise: number | null | undefined) =>
   paise == null ? '—' : '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 
 export const minutesSince = (d: string | Date) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000));
+export * from './platform';

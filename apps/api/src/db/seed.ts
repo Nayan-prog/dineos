@@ -16,8 +16,8 @@ if ((await db.select({ id: s.restaurants.id }).from(s.restaurants).limit(1)).len
 // ---------- restaurant 1: "demo" (Spice Garden), the full demo with a live evening ----------
 const [r] = await db.insert(s.restaurants).values({ name: 'Spice Garden', city: 'Pune', address: 'FC Road, Pune', slug: 'demo' }).returning();
 const rid = r.id;
-// the live site address and plain localhost both open the demo restaurant
-await db.insert(s.tenantDomains).values([{ domain: (process.env.LEGACY_HOST ?? 'dineos.scaleagee.com').toLowerCase(), restaurantId: rid }, { domain: 'localhost', restaurantId: rid }]);
+// plain localhost opens the demo restaurant in local development (demo-dineos.scaleagee.com comes from the slug; dineos.scaleagee.com is the product site)
+await db.insert(s.tenantDomains).values([{ domain: 'localhost', restaurantId: rid }]);
 
 const areaRows = await db.insert(s.areas).values([
   { restaurantId: rid, name: 'Main hall', sort: 1 }, { restaurantId: rid, name: 'Terrace', sort: 2 }, { restaurantId: rid, name: 'Private room', sort: 3 },
@@ -170,6 +170,20 @@ const [xSes] = await db.insert(s.sessions).values({ restaurantId: xr.id, tableId
 const [xOrd] = await db.insert(s.orders).values({ restaurantId: xr.id, sessionId: xSes.id, placedBy: 'staff', staffId: xWaiter.id }).returning();
 await db.insert(s.orderItems).values({ restaurantId: xr.id, orderId: xOrd.id, sessionId: xSes.id, dishId: xDishes[0].id, stationId: xGrill, qty: 2, guestNo: 1, unitPrice: xDishes[0].price });
 
+// ---------- platform: first admin + three sample requests ----------
+const adminEmail = process.env.PLATFORM_ADMIN_EMAIL?.trim().toLowerCase(), adminPass = process.env.PLATFORM_ADMIN_PASSWORD;
+let platformNote = 'Platform admin NOT created: set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD, then run pnpm --filter @dineos/api platform:admin';
+if (adminEmail && adminPass) {
+  await db.insert(s.platformAdmins).values({ name: 'Platform admin', email: adminEmail, passwordHash: bcrypt.hashSync(adminPass, 10) });
+  platformNote = `Platform admin ${adminEmail} (sign in on PLATFORM_HOST)`;
+}
+const daysFromNow = (d: number) => new Date(Date.now() + d * 86400000);
+await db.insert(s.tenantRequests).values([
+  { restaurantName: 'Green Leaf Cafe', ownerName: 'Neha Kulkarni', phone: '9890000001', email: 'neha@greenleaf.example', city: 'Pune', wantedSlug: 'greenleaf', message: 'Two floors, about 20 tables. Want QR ordering.', status: 'applied' },
+  { restaurantName: 'Biryani House', ownerName: 'Imran Shaikh', phone: '9890000002', email: 'imran@biryanihouse.example', city: 'Mumbai', wantedSlug: 'biryanihouse', message: '', status: 'contacted', followUpAt: daysFromNow(0), createdAt: minsAgo(60 * 30) },
+  { restaurantName: 'Cloud Tiffin', ownerName: 'Ravi Menon', phone: '9890000003', email: 'ravi@cloudtiffin.example', city: 'Bengaluru', wantedSlug: 'cloudtiffin', message: 'Delivery only, no dining room.', status: 'planning', plan: 'basic', followUpAt: daysFromNow(2), createdAt: minsAgo(60 * 80) },
+]);
+
 console.log(`Seeded Spice Garden (restaurant ${rid}, slug demo) and XYZ Kitchen (slug xyz).
   XYZ owner   owner@xyzkitchen.in / xyzpass123 · waiter 9811111111 PIN 4444 · chef 9822222221 PIN 5555 · QR for X1: /t/${xTables[0].qrToken}
   Owner    owner@spicegarden.in / dineos123
@@ -177,5 +191,6 @@ console.log(`Seeded Spice Garden (restaurant ${rid}, slug demo) and XYZ Kitchen 
   Admin    admin@spicegarden.in / dineos123
   Waiter   Priya 9811111111 · PIN 1111
   Chef     Ravi 9822222221 · PIN 2222
-  Table QR for T1: /t/${tbl['T1'].qrToken}`);
+  Table QR for T1: /t/${tbl['T1'].qrToken}
+  ${platformNote} · 3 sample requests`);
 await sql.end();

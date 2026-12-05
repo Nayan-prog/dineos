@@ -2,6 +2,7 @@ import type { Context, Next } from 'hono';
 import { eq } from 'drizzle-orm';
 import { isSlug, type Branding, type Feature, type Features } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
+import { hostOf as hostOfRaw, platformHost, productHost, tenantSuffix } from './hosts.js';
 
 export type Tenant = { id: number; slug: string; name: string; status: 'active' | 'suspended' | 'deactivated'; features: Features; branding: Branding };
 
@@ -9,10 +10,8 @@ declare module 'hono' {
   interface ContextVariableMap { tenant: Tenant }
 }
 
-const suffix = () => (process.env.TENANT_SUFFIX ?? '-dineos.scaleagee.com').toLowerCase();
-
-/** Host header without the port, lowercase */
-export const hostOf = (raw: string | undefined | null) => (raw ?? '').split(':')[0].trim().toLowerCase();
+const suffix = tenantSuffix;
+export const hostOf = hostOfRaw;
 
 const TTL = Number(process.env.TENANT_CACHE_MS ?? 60_000); // 60 s; the smoke test shortens it
 const cache = new Map<string, { at: number; tenant: Tenant }>();
@@ -24,6 +23,8 @@ export function clearTenantCache(id?: number) {
 }
 
 async function lookup(host: string): Promise<Tenant | null> {
+  // the product site and the platform panel are not restaurants
+  if (host === productHost() || host === platformHost()) return null;
   const sfx = suffix();
   let row: typeof s.restaurants.$inferSelect | undefined;
   if (host.endsWith(sfx) && host.length > sfx.length) {

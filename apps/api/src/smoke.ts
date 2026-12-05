@@ -10,17 +10,18 @@ import { sql } from './db/client.js';
 
 const API = process.env.API_URL ?? 'http://localhost:4000/api';
 const SUFFIX = process.env.TENANT_SUFFIX ?? '-dineos.localhost';
-const DEMO = 'demo' + SUFFIX, XYZ = 'xyz' + SUFFIX, LEGACY = process.env.LEGACY_HOST ?? 'dineos.scaleagee.com';
+const DEMO = 'demo' + SUFFIX, XYZ = 'xyz' + SUFFIX;
+const PRODUCT = process.env.PRODUCT_HOST ?? 'dineos.localhost', PLATFORM = process.env.PLATFORM_HOST ?? 'platform-dineos.localhost';
 const CACHE_WAIT = Number(process.env.TENANT_CACHE_MS ?? 60000) + 250;
 let failures = 0;
 const ok = (cond: unknown, msg: string) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failures++; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** one request; `host` is the restaurant address the browser would be on (default: demo) */
-function call(method: string, path: string, body?: unknown, token?: string, host = DEMO): Promise<any> {
+function call(method: string, path: string, body?: unknown, token?: string, host = DEMO, extra: Record<string, string> = {}): Promise<any> {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : undefined;
-    const req = http.request(API + path, { method, headers: { host, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
+    const req = http.request(API + path, { method, headers: { host, ...extra, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
       let buf = ''; res.on('data', (d) => (buf += d)); res.on('end', () => {
         let json: any = {}; try { json = JSON.parse(buf); } catch { /* not json */ }
         resolve((Array.isArray(json) ? Object.assign(json, { status: res.statusCode }) : { status: res.statusCode, ...json }) as any);
@@ -213,11 +214,10 @@ ok((await call('GET', '/floor/tables', undefined, owner, 'nobody' + SUFFIX)).sta
 ok((await call('GET', '/auth/me', undefined, undefined, 'example.com')).status === 404, 'unknown host -> 404');
 ok((await call('GET', '/health', undefined, undefined, 'example.com')).status === 200, '/api/health works on any host');
 
-// the original address is the demo restaurant
-const legacy = await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' }, undefined, LEGACY);
-ok(legacy.token && legacy.staff.restaurantId === me1.restaurant.id, `${LEGACY} opens the demo restaurant`);
-ok((await call('GET', '/floor/tables', undefined, legacy.token, LEGACY)).tables.length === 26, `${LEGACY} shows the demo tables`);
-ok((await call('GET', '/floor/tables', undefined, owner, LEGACY)).tables.length === 26, 'a token from demo-dineos works on the legacy address (same restaurant)');
+// the product site and the platform panel are not restaurants
+ok((await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' }, undefined, PRODUCT)).status === 404, `${PRODUCT} (product site) is not a restaurant: sign-in -> 404`);
+ok((await call('GET', '/floor/tables', undefined, owner, PRODUCT)).status === 404 && (await call('GET', '/floor/tables', undefined, owner, PLATFORM)).status === 404, 'restaurant routes do not exist on the product or platform address');
+ok((await call('POST', '/auth/login', { email: 'owner@spicegarden.in', password: 'dineos123' }, undefined, PLATFORM)).status === 404, `${PLATFORM} is not a restaurant: sign-in -> 404`);
 
 // live updates are checked against the address too
 ok(await wsCloseCode(owner, XYZ) === 4003, 'WebSocket: demo token on the xyz address is closed with 4003');
@@ -272,6 +272,158 @@ try {
 } finally {
   await sql`update restaurants set status = 'active', features = ${JSON.stringify(Object.fromEntries(['qrOrdering', 'kitchenQueue', 'alerts', 'shifts', 'analytics', 'billing', 'delivery', 'onlinePayments'].map((f) => [f, true])))}::jsonb where slug = 'xyz'`;
 }
+// ---------- Phase 2: product site, platform panel ----------
+async function phase2() {
+  console.log('— product site, platform panel —');
+  const run = Math.random().toString(36).slice(2, 8);
+  const ipA = `10.20.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`; // each caller address has its own rate limit
+  const ipB = `10.21.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+  const ipC = `10.22.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+  const pub = (method: string, path: string, body?: unknown, ip = ipC, host = PRODUCT) => call(method, '/public' + path, body, undefined, host, { 'x-real-ip': ip });
+  const P = (method: string, path: string, body?: unknown, token?: string, host = PLATFORM) => call(method, '/platform' + path, body, token, host, { 'x-real-ip': ipA });
+  const apply = (slug: string, extra: object = {}) => ({ restaurantName: 'Smoke ' + slug, ownerName: 'Sam Owner', phone: '9877700000', email: `sam-${slug}@smoke.example`, city: 'Pune', wantedSlug: slug, message: 'hello', ...extra });
+  const mySlug = 'sm' + run, cloudSlug = 'cl' + run;
+
+  // --- Apply on the product address ---
+  const a1 = await pub('POST', '/tenant-requests', apply(mySlug), ipB);
+  ok(a1.status === 201 && a1.ok === true, 'apply on the product address works');
+  ok((await pub('POST', '/tenant-requests', apply('xx' + run), ipB, DEMO)).status === 404, 'apply on a restaurant address -> 404');
+  ok((await pub('POST', '/tenant-requests', apply('xx' + run), ipB, PLATFORM)).status === 404, 'apply on the platform address -> 404');
+  ok((await pub('POST', '/tenant-requests', { restaurantName: 'x' }, ipC)).status === 400, 'an incomplete application is refused');
+  ok((await pub('POST', '/tenant-requests', apply(mySlug), ipC)).status === 409, 'applying for an address that is already requested -> 409');
+  ok((await pub('POST', '/tenant-requests', apply('demo'), ipC)).status === 409, 'applying for a reserved address -> 409');
+  const rl: number[] = [];
+  for (let i = 0; i < 6; i++) rl.push((await pub('POST', '/tenant-requests', apply(i === 0 ? cloudSlug : `rl${i}${run}`), ipA)).status);
+  ok(rl.slice(0, 5).every((x) => x === 201) && rl[5] === 429, `rate limit: 5 applications per address per hour, the 6th is refused (${rl.join(',')})`);
+
+  // --- slug-available / find ---
+  const av = async (slug: string) => pub('GET', `/slug-available?slug=${encodeURIComponent(slug)}`);
+  ok((await av('xyz')).reason === 'taken' && (await av('demo')).reason === 'reserved' && (await av('platform')).reason === 'reserved', 'slug check: existing restaurant is taken, demo and platform are reserved');
+  ok((await av('Bad Slug!')).reason === 'invalid' && (await av('-bad')).reason === 'invalid', 'slug check: invalid characters are refused');
+  ok((await av(mySlug)).reason === 'taken', 'slug check: an address in an open request is taken');
+  const free = await av('free' + run);
+  ok(free.available === true && free.url.includes('free' + run + SUFFIX), 'slug check: a free address is available and shows its URL');
+  ok((await pub('GET', '/slug-available?slug=x', undefined, ipC, DEMO)).status === 404, 'slug check on a restaurant address -> 404');
+  const found = await pub('GET', '/find?slug=xyz');
+  ok(found.url?.includes('xyz' + SUFFIX) && (await pub('GET', '/find?slug=nobody' + run)).status === 404, 'find your restaurant: a code gives its address, an unknown code gives 404');
+
+  // --- platform sign-in and token separation ---
+  const login = await P('POST', '/login', { email: process.env.PLATFORM_ADMIN_EMAIL ?? 'admin@dineos.test', password: process.env.PLATFORM_ADMIN_PASSWORD ?? 'platformpass1' });
+  ok(login.token && login.admin?.email, 'platform admin signs in on the platform address');
+  ok((await P('POST', '/login', { email: login.admin.email, password: 'wrong-password' })).status === 400, 'wrong platform password is refused');
+  ok((await P('POST', '/login', { email: login.admin.email, password: 'x' }, undefined, DEMO)).status === 404 && (await P('POST', '/login', { email: login.admin.email, password: 'x' }, undefined, PRODUCT)).status === 404, 'platform sign-in does not exist on a restaurant or product address');
+  const pt = login.token as string;
+  ok((await P('GET', '/requests', undefined, owner)).status === 401, 'restaurant owner token on /api/platform -> 401');
+  ok((await P('GET', '/requests', undefined, priya)).status === 401, 'restaurant waiter token on /api/platform -> 401');
+  ok((await P('GET', '/requests', undefined, g.token)).status === 401, 'guest token on /api/platform -> 401');
+  ok((await P('GET', '/requests')).status === 401, 'no token on /api/platform -> 401');
+  ok((await call('GET', '/floor/tables', undefined, pt, DEMO)).status === 401 && (await call('GET', '/team/tasks', undefined, pt, XYZ)).status === 401, 'platform token on a restaurant route -> 401');
+  ok((await P('GET', '/requests', undefined, pt, DEMO)).status === 404, '/api/platform on a restaurant address -> 404');
+
+  // every platform action leaves a row in the audit log
+  const count = async (action: string) => (await sql`select count(*)::int as n from platform_audit_log where action = ${action}`)[0].n as number;
+  const audited = async (action: string, fn: () => Promise<any>) => { const before = await count(action); const r = await fn(); ok((await count(action)) === before + 1, `audit row written: ${action}`); return r; };
+  ok((await count('login')) >= 1, 'audit row written: login');
+
+  // --- requests pipeline ---
+  const list = await P('GET', '/requests', undefined, pt);
+  const mine = list.requests.find((r: any) => r.wantedSlug === mySlug);
+  ok(list.requests.length >= 8 && mine && ['applied', 'contacted', 'planning'].every((st) => list.requests.some((r: any) => r.status === st)), 'requests list: new applications and the seeded samples in different statuses');
+  ok((await P('GET', '/requests?status=planning', undefined, pt)).requests.every((r: any) => r.status === 'planning') && (await P('GET', `/requests?q=${mySlug}`, undefined, pt)).requests.length === 1, 'requests: filter by status and search');
+  const moved = await audited('request.update', () => P('PATCH', `/requests/${mine.id}`, { status: 'contacted', plan: 'basic', followUpAt: new Date(Date.now() + 86400000).toISOString() }, pt));
+  ok(moved.request?.status === 'contacted' && moved.request.plan === 'basic' && moved.request.followUpAt, 'request: move to contacted, set plan and follow-up date');
+  await audited('request.note', () => P('POST', `/requests/${mine.id}/notes`, { text: 'Called, wants a cafe setup' }, pt));
+  const detail = await P('GET', `/requests/${mine.id}`, undefined, pt);
+  ok(detail.notes.length === 1 && detail.notes[0].text.startsWith('Called') && detail.request.email.includes(mySlug), 'request detail: applicant info and notes timeline');
+  const ov = await P('GET', '/overview', undefined, pt);
+  ok(ov.requests.applied >= 1 && ov.restaurants.active >= 2 && Array.isArray(ov.followUpsDue), 'overview: requests by status, restaurants, follow-ups');
+  ok((await P('GET', '/usage', undefined, pt)).tenants.find((t: any) => t.slug === 'demo').ordersToday >= 1, 'usage overview lists every restaurant with orders today');
+
+  // --- create restaurant from a request ---
+  const made = await audited('restaurant.create', () => P('POST', `/requests/${mine.id}/create-restaurant`, { template: 'cafe', plan: 'basic' }, pt));
+  ok(made.status === 201 && made.url.includes(mySlug + SUFFIX) && made.ownerEmail === `sam-${mySlug}@smoke.example` && made.tempPassword?.length >= 10, 'create restaurant: address, owner email and one-time password are returned');
+  ok(made.dns === 'skipped', 'DNS is skipped in development and does not fail the creation');
+  ok((await P('POST', `/requests/${mine.id}/create-restaurant`, { template: 'cafe' }, pt)).status === 409, 'creating a second restaurant for the same request -> 409');
+  const newHost = mySlug + SUFFIX;
+  const asNew = (method: string, path: string, body?: unknown, token?: string) => call(method, path, body, token, newHost);
+  const nl = await asNew('POST', '/auth/login', { email: made.ownerEmail, password: made.tempPassword });
+  ok(nl.token && nl.staff.role === 'owner', 'the new restaurant answers on its own address and the owner signs in with the temporary password');
+  const [{ plain }] = await sql`select count(*)::int as plain from staff where password_hash = ${made.tempPassword}`;
+  ok(plain === 0, 'the temporary password is not stored as plain text');
+  ok(!JSON.stringify(await P('GET', `/requests/${mine.id}`, undefined, pt)).includes(made.tempPassword), 'the temporary password is never returned again');
+  const nt = await asNew('GET', '/floor/tables', undefined, nl.token);
+  const nm = (await asNew('GET', '/floor/menu', undefined, nl.token)).flatMap((c: any) => c.dishes);
+  ok(nt.tables.length === 6 && nt.tables.every((t: any) => /^C\d/.test(t.code)) && nm.length === 7, 'cafe template data is present: 6 tables with QR codes and 7 dishes');
+  const [{ areas, stations }] = await sql`select (select count(*)::int from areas where restaurant_id = ${made.restaurant.id}) as areas, (select count(*)::int from stations where restaurant_id = ${made.restaurant.id}) as stations`;
+  ok(areas === 1 && stations === 2, 'cafe template: 1 area, 2 stations');
+  ok((await asNew('GET', '/auth/me', undefined, nl.token)).restaurant.slug === mySlug && (await asNew('GET', '/manage/analytics', undefined, nl.token)).code === 'FEATURE_OFF', 'plan "basic" applied: analytics is off for the new restaurant');
+  ok((await call('GET', '/floor/tables', undefined, owner, newHost)).status === 403 && (await call('GET', '/floor/tables', undefined, nl.token, DEMO)).status === 403 && (await call('GET', '/floor/tables', undefined, nl.token, XYZ)).status === 403, 'isolation: demo and xyz tokens do not work on the new restaurant, and its token works nowhere else');
+  const newQr = nt.tables[0].qrToken ?? (await asNew('GET', `/floor/tables/${nt.tables[0].id}`, undefined, nl.token)).table.qrToken;
+  ok((await call('GET', `/guest/table/${newQr}`, undefined, undefined, DEMO)).status === 404 && (await asNew('GET', `/guest/table/${newQr}`)).status === 200, 'the new restaurant\'s QR opens only on its own address');
+  ok((await call('GET', '/floor/tables', undefined, owner, DEMO)).tables.length === 26 && (await onXyz('GET', '/floor/tables', undefined, xOwner)).tables.length === 6, 'demo and xyz are unchanged');
+  const afterCreate = await P('GET', `/requests/${mine.id}`, undefined, pt);
+  ok(afterCreate.request.status === 'building' && afterCreate.request.restaurantId === made.restaurant.id && afterCreate.restaurant?.slug === mySlug, 'the request is linked to the restaurant and moved to building');
+
+  // a cloud kitchen: no tables, 2 stations
+  const cloudReq = (await P('GET', `/requests?q=${cloudSlug}`, undefined, pt)).requests[0];
+  const cloud = await P('POST', `/requests/${cloudReq.id}/create-restaurant`, { template: 'cloud-kitchen' }, pt);
+  const [{ cT, cS, cD }] = await sql`select (select count(*)::int from tables where restaurant_id = ${cloud.restaurant.id}) as "cT", (select count(*)::int from stations where restaurant_id = ${cloud.restaurant.id}) as "cS", (select count(*)::int from dishes where restaurant_id = ${cloud.restaurant.id}) as "cD"`;
+  ok(cloud.status === 201 && cT === 0 && cS === 2 && cD > 0, 'cloud-kitchen template: no tables, 2 stations, sample dishes');
+
+  // --- restaurants: details, features, status take effect immediately ---
+  const tenants = (await P('GET', '/tenants', undefined, pt)).tenants;
+  const xyzT = tenants.find((t: any) => t.slug === 'xyz'), newT = tenants.find((t: any) => t.slug === mySlug);
+  ok(tenants.length >= 4 && xyzT.usage.tables === 6 && newT.dns === 'missing' && newT.plan === 'basic', 'restaurants list: status, plan, usage, DNS');
+  const xd = (await P('GET', `/tenants/${xyzT.id}`, undefined, pt)).tenant;
+  ok(xd.usage.staffOnDuty >= 1 && xd.usage.lastActivity !== undefined && xd.url.includes('xyz' + SUFFIX), 'restaurant detail: usage (staff on duty, orders, last activity) and address');
+  await onXyz('GET', '/manage/analytics', undefined, xOwner); // warm the cache
+  await audited('restaurant.features', () => P('PATCH', `/tenants/${xyzT.id}/features`, { analytics: false }, pt));
+  ok((await onXyz('GET', '/manage/analytics', undefined, xOwner)).code === 'FEATURE_OFF', 'feature toggled off in the panel works on the very next request (no wait)');
+  await P('PATCH', `/tenants/${xyzT.id}/features`, { analytics: true }, pt);
+  ok((await onXyz('GET', '/manage/analytics', undefined, xOwner)).status === 200, 'feature toggled back on works immediately');
+  ok((await P('PATCH', `/tenants/${xyzT.id}/features`, { nonsense: true }, pt)).status === 400, 'an unknown feature name is refused');
+  await onXyz('GET', '/floor/tables', undefined, xOwner);
+  await audited('restaurant.status', () => P('PATCH', `/tenants/${xyzT.id}/status`, { status: 'suspended' }, pt));
+  const sp = await onXyz('GET', '/floor/tables', undefined, xOwner);
+  ok(sp.status === 403 && sp.code === 'PAUSED', 'suspending in the panel pauses the restaurant on the very next request');
+  ok((await call('GET', '/floor/tables', undefined, owner, DEMO)).status === 200, 'suspending xyz does not affect demo');
+  await P('PATCH', `/tenants/${xyzT.id}/status`, { status: 'active' }, pt);
+  ok((await onXyz('GET', '/floor/tables', undefined, xOwner)).status === 200, 'reactivating works immediately');
+  await audited('restaurant.update', () => P('PATCH', `/tenants/${newT.id}`, { name: 'Smoke Cafe Renamed' }, pt));
+  ok((await P('GET', `/tenants/${newT.id}`, undefined, pt)).tenant.name === 'Smoke Cafe Renamed', 'restaurant can be renamed');
+
+  // --- users ---
+  const nu = await audited('user.create', () => P('POST', `/tenants/${newT.id}/users`, { name: 'Mina Manager', email: `mina-${run}@smoke.example`, phone: '9877711111', role: 'manager' }, pt));
+  ok(nu.status === 201 && nu.tempPassword, 'platform creates a manager with a temporary password');
+  ok((await P('POST', `/tenants/${newT.id}/users`, { name: 'Dup', email: `mina-${run}@smoke.example`, phone: '9877722222', role: 'admin' }, pt)).status === 409, 'a duplicate email in the same restaurant is refused');
+  ok((await asNew('POST', '/auth/login', { email: `mina-${run}@smoke.example`, password: nu.tempPassword })).token, 'the new manager signs in');
+  const rp = await audited('user.reset-password', () => P('POST', `/tenants/${newT.id}/users/${nu.user.id}/reset-password`, undefined, pt));
+  ok(rp.tempPassword && (await asNew('POST', '/auth/login', { email: `mina-${run}@smoke.example`, password: nu.tempPassword })).status === 400 && (await asNew('POST', '/auth/login', { email: `mina-${run}@smoke.example`, password: rp.tempPassword })).token, 'reset password: the old one stops working, the new one works');
+  await audited('user.disable', () => P('PATCH', `/tenants/${newT.id}/users/${nu.user.id}`, { active: false }, pt));
+  ok((await asNew('POST', '/auth/login', { email: `mina-${run}@smoke.example`, password: rp.tempPassword })).status === 400, 'a disabled user cannot sign in');
+  await audited('user.enable', () => P('PATCH', `/tenants/${newT.id}/users/${nu.user.id}`, { active: true }, pt));
+  ok((await P('GET', `/tenants/${newT.id}/users`, undefined, pt)).users.length === 2, 'users list shows owner and manager');
+  ok((await P('POST', `/tenants/${xyzT.id}/users/${nu.user.id}/reset-password`, undefined, pt)).status === 404, 'a user of another restaurant cannot be reached through this restaurant id');
+
+  // --- DNS ---
+  const retry = await audited('restaurant.dns.retry', () => P('POST', `/tenants/${newT.id}/dns/retry`, undefined, pt));
+  ok(retry.dns === 'skipped' && retry.tenant.dns === 'missing', 'Retry DNS in development is skipped and reports it');
+  const cf = await import('./lib/cloudflare.js');
+  const throws = (n: string) => { try { cf.assertOurName(n); return false; } catch { return true; } };
+  ok(!throws('cafe-dineos') && !throws('cafe-dineos.scaleagee.com') && throws('www') && throws('mail.scaleagee.com') && throws('scaleagee.com') && throws('cafe-dineos.example.com'), 'DNS guard: only <slug>-dineos names are accepted');
+
+  // --- audit log ---
+  const au = await P('GET', '/audit?limit=200', undefined, pt);
+  const acts = new Set(au.entries.map((e: any) => e.action));
+  ok(['login', 'request.update', 'request.note', 'restaurant.create', 'restaurant.features', 'restaurant.status', 'restaurant.update', 'user.create', 'user.reset-password', 'user.disable', 'user.enable', 'restaurant.dns.retry'].every((a) => acts.has(a)), 'audit log lists every kind of platform action');
+  ok((await P('GET', `/audit?restaurantId=${newT.id}`, undefined, pt)).entries.every((e: any) => e.restaurantId === newT.id), 'audit log can be filtered by restaurant');
+
+  // --- a restaurant host never serves the other sites, and vice versa ---
+  ok((await call('GET', '/health', undefined, undefined, PLATFORM)).status === 200, '/api/health works on every host');
+  ok((await call('GET', '/auth/me', undefined, owner, PRODUCT)).status === 404, 'product address serves no restaurant routes');
+}
+
+await phase2();
 await sql.end();
 
 console.log(`\n${failures ? failures + ' check(s) failed' : 'All checks passed'}`);

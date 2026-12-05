@@ -6,7 +6,8 @@
  * It is safe to run twice. It does the whole move itself, in this order:
  *   1. adds the new restaurant columns (slug nullable at first, status, features, branding) and the tenant_domains table
  *   2. gives every restaurant a slug (the current demo restaurant gets "demo", the others a slug made from their name)
- *   3. points LEGACY_HOST (dineos.scaleagee.com) at the demo restaurant in tenant_domains
+ *   3. removes PRODUCT_HOST (dineos.scaleagee.com) from tenant_domains: since Phase 2 that address is the DineOS product site, not a restaurant
+ *      (the demo restaurant lives at demo-dineos.scaleagee.com; a plain "localhost" mapping used for local development is kept)
  *   4. makes slug NOT NULL + unique, and makes staff phone / email unique per restaurant instead of globally
  *   5. customers get a restaurant_id: each customer goes to the first restaurant they sat at; one who sat at several is split into
  *      one row per restaurant (their sessions are pointed at the right row); one who never sat anywhere goes to the demo restaurant.
@@ -23,7 +24,7 @@ import { DATABASE_URL } from './client.js';
 // own connection so Postgres's "already exists, skipping" notices do not clutter a second run
 const sql = postgres(DATABASE_URL, { max: 1, onnotice: () => {} });
 
-const LEGACY_HOST = (process.env.LEGACY_HOST ?? 'dineos.scaleagee.com').toLowerCase();
+const PRODUCT_HOST = (process.env.PRODUCT_HOST ?? 'dineos.scaleagee.com').toLowerCase();
 
 const slugify = (name: string) => {
   const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '');
@@ -67,13 +68,9 @@ for (const r of all) {
 }
 await sql`update restaurants set status = 'active' where status is null`;
 
-// 3. the live address opens the demo restaurant
-const [d] = await sql<{ id: number }[]>`select id from restaurants where slug = 'demo'`;
-const target = d ?? (demo ? { id: demo.id } : null);
-if (target) {
-  await sql`insert into tenant_domains (domain, restaurant_id) values (${LEGACY_HOST}, ${target.id}) on conflict (domain) do nothing`;
-  console.log(`${LEGACY_HOST} → restaurant ${target.id}`);
-}
+// 3. the old live address stops being a restaurant (Phase 1 had pointed it at demo)
+const gone = await sql`delete from tenant_domains where domain = ${PRODUCT_HOST} returning domain`;
+if (gone.length) console.log(`${PRODUCT_HOST} is now the product site (removed from tenant_domains)`);
 
 // 4. constraints
 await sql.unsafe(`

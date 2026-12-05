@@ -3,13 +3,14 @@
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "dev": "turbo run dev --parallel --filter=@dineos/api --filter=@dineos/web",
+    "dev": "turbo run dev --parallel --filter=@dineos/api --filter=@dineos/web --filter=@dineos/platform",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "db:push": "pnpm --filter @dineos/api db:push",
     "db:seed": "pnpm --filter @dineos/api db:seed",
     "db:tenants": "pnpm --filter @dineos/api db:tenants",
-    "db:reset": "pnpm --filter @dineos/api db:reset"
+    "db:reset": "pnpm --filter @dineos/api db:reset",
+    "platform:admin": "pnpm --filter @dineos/api platform:admin"
   },
   "devDependencies": {
     "turbo": "^2.3.3",

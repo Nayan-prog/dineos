@@ -16,6 +16,8 @@ import { floor } from './routes/floor.js';
 import { kitchen } from './routes/kitchen.js';
 import { team } from './routes/team.js';
 import { manage } from './routes/manage.js';
+import { publicApi } from './routes/public.js';
+import { platform } from './routes/platform.js';
 
 export const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -23,10 +25,14 @@ const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 app.use('*', logger());
 app.use('/api/*', cors({ origin: (o) => o ?? '*', allowHeaders: ['Content-Type', 'Authorization'], allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] }));
 
-// every /api request belongs to one restaurant, found from the Host header (health check and the future /api/platform panel are exempt)
-app.use('/api/*', (c, next) => (c.req.path === '/api/health' || c.req.path.startsWith('/api/platform') ? next() : resolveTenant(c, next)));
+// every /api request belongs to one restaurant, found from the Host header.
+// Exempt: the health check, /api/public (product site) and /api/platform (our panel); those two check their own host.
+const hostless = (p: string) => p === '/api/health' || p === '/api/public' || p.startsWith('/api/public/') || p === '/api/platform' || p.startsWith('/api/platform/');
+app.use('/api/*', (c, next) => (hostless(c.req.path) ? next() : resolveTenant(c, next)));
 
 app.get('/api/health', (c) => c.json({ ok: true }));
+app.route('/api/public', publicApi);
+app.route('/api/platform', platform);
 app.route('/api/auth', auth);
 app.route('/api/guest', guest);
 app.route('/api/floor', floor);

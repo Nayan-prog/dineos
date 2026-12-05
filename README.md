@@ -54,14 +54,24 @@ For the table QR codes to open on phones, set `PUBLIC_WEB_URL=http://<laptop IP>
 
 ## 4. Many restaurants (multi-tenant)
 
-One database serves many restaurants; each opens on its own address: `<slug>-dineos.scaleagee.com` (the old `dineos.scaleagee.com` is the "demo" restaurant). Set `TENANT_SUFFIX` and `LEGACY_HOST` in `.env`.
+One database serves many restaurants. There are three kinds of address:
+
+| Address | What it is |
+|---|---|
+| `dineos.scaleagee.com` (local `dineos.localhost:5173`) | the DineOS **product site**: home, Apply form, Find your restaurant. Not a restaurant |
+| `platform-dineos.scaleagee.com` (local `platform-dineos.localhost:5174`) | our **platform panel** (apps/platform): requests pipeline, restaurants, features, users, audit |
+| `<slug>-dineos.scaleagee.com` (local `demo-dineos.localhost:5173`) | one **restaurant** each. The demo restaurant is `demo-dineos...` |
+
+Set `TENANT_SUFFIX`, `PRODUCT_HOST`, `PLATFORM_HOST`, `PLATFORM_JWT_SECRET`, `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD` in `.env` (see `.env.example`). Reserved addresses: platform, customers, www, api, admin; demo is for the demo restaurant only.
+New restaurants are not self-service: a restaurant applies on the product site, we move the request through the pipeline in the platform panel and press **Create restaurant** (it makes the restaurant, starter data from a template, the owner with a one-time password, and the DNS record when `CF_API_TOKEN` is set).
 Locally use `TENANT_SUFFIX=-dineos.localhost` and open http://demo-dineos.localhost:5173 or http://xyz-dineos.localhost:5173 (plain http://localhost:5173 also opens demo after `pnpm db:seed`).
 
-- New database: `pnpm db:push` then `pnpm db:seed` (restaurants "demo" and "xyz").
+- New database: `pnpm db:push` then `pnpm db:seed` (restaurants "demo" and "xyz", the first platform admin, 3 sample requests).
 - **Existing database** (before this change): run `pnpm db:tenants` first, then `pnpm db:push`. It is safe to run twice. It also gives every guest (customer) and one-time code a restaurant: a guest who visited several restaurants is split into one row per restaurant.
+- Existing database without a platform admin: `pnpm platform:admin` (creates or resets it from `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD`). `db:tenants` also removes `dineos.scaleagee.com` from the restaurant addresses, because it is now the product site.
 - Phone testing over a LAN IP: set `DEV_DEFAULT_SLUG=demo` in `.env` (works only when `NODE_ENV` is not `production`).
 - Tests: `pnpm --filter @dineos/api test:flow` (API running, fresh seed) and `pnpm --filter @dineos/api test:migrate` (copies the database, stop the API first).
-- nginx needs `proxy_set_header Host $host;` on `/api/` and `/ws` (see `deploy/nginx.conf`).
+- nginx needs `proxy_set_header Host $host;` on `/api/` and `/ws`, plus a second server block for the platform panel (see `deploy/nginx.conf`).
 
 ## 5. Check it works
 
