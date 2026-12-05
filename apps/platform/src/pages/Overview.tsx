@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { REQUEST_STATUSES } from '@dineos/shared';
 import { api } from '../api';
-import { day, Empty, PageHead, Section, Status } from '../ui';
+import { ago, day, Empty, PageHead, Section, Status } from '../ui';
 
 const Stat = ({ n, label, children }: { n: number | string; label: string; children?: React.ReactNode }) => (
   <div className="py-4 border-b border-b-line2 stagger"><div className="text-[30px] font-bold leading-none">{n}</div><div className="text-muted mt-1.5">{label}</div>{children}</div>
@@ -16,6 +16,13 @@ export default function Overview() {
   return (
     <>
       <PageHead title="Overview" sub="Applications, restaurants and today's activity" />
+      {o.suspicious?.length > 0 && (
+        <div role="alert" className="mb-6 rounded-[12px] border border-red p-4 text-red [animation:pop_var(--t-base)_var(--ease)]">
+          <div className="font-semibold">Suspicious sign-in activity in the last 24 hours</div>
+          <div className="text-[13px] mt-1">10 or more wrong passwords within an hour. Sign-in for these emails is slowed down, not blocked.</div>
+          <ul className="m-0 mt-2 pl-5">{o.suspicious.map((e: any) => <li key={e.id}>{e.meta?.email ?? 'unknown email'} <span className="opacity-70">· {ago(e.createdAt)}</span></li>)}</ul>
+        </div>
+      )}
       <div className="grid grid-cols-4 gap-x-8 phone:grid-cols-2">
         <Stat n={o.restaurants.active} label="Active restaurants" />
         <Stat n={o.restaurants.suspended + o.restaurants.deactivated} label="Suspended or deactivated" />

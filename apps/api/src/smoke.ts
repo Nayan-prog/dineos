@@ -5,6 +5,7 @@
  * TENANT_SUFFIX=-dineos.localhost and a short TENANT_CACHE_MS (e.g. 300) so status / feature changes show up quickly.
  */
 import http from 'node:http';
+import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { sql } from './db/client.js';
 
@@ -333,6 +334,23 @@ async function phase2() {
   const many: number[] = []; for (let i = 0; i < 21; i++) many.push((await tryLogin(`nobody${i}-${run}@example.com`, 'bad', ipH)).status);
   ok(many.slice(0, 20).every((x) => x === 400) && many[20] === 429 && (await tryLogin(adminEmail, adminPass, ipH)).status === 429, 'platform sign-in: one address trying many emails is blocked after 20 wrong tries');
   const pt = login.token as string;
+
+  // per-email slowdown across all addresses: after 10 wrong passwords in an hour, answers wait 1 s, 2 s, 4 s ... (never a hard block)
+  const slowEmail = `slow-${run}@dineos.test`, slowPass = 'SlowPass123';
+  await sql`insert into platform_admins (name, email, password_hash) values ('Slow test', ${slowEmail}, ${bcrypt.hashSync(slowPass, 8)})`;
+  const timed = async (password: string, ip: string, email = slowEmail) => { const t0 = Date.now(); const r = await tryLogin(email, password, ip); return { r, ms: Date.now() - t0 }; };
+  const attempts: { r: any; ms: number }[] = [];
+  for (let i = 0; i < 11; i++) attempts.push(await timed('wrong-' + i, rnd()));
+  ok(attempts.slice(0, 10).every((a) => a.r.status === 400 && a.ms < 900), 'slowdown: the first 10 wrong passwords (from 10 different addresses) answer at normal speed');
+  ok(attempts[10].r.status === 400 && attempts[10].ms >= 950, `slowdown: the 11th wrong password for the email is delayed (${attempts[10].ms} ms)`);
+  const good = await timed(slowPass, rnd());
+  ok(good.r.token && good.ms >= 1900, `slowdown: the correct password still works, after a longer wait (${good.ms} ms)`);
+  const [{ susp }] = await sql`select count(*)::int as susp from platform_audit_log where action = 'login.suspicious' and meta->>'email' = ${slowEmail}`;
+  ok(susp === 1, 'audit row "login.suspicious" written once when the email passed 10 failures');
+  const other = await timed(adminPass, rnd(), adminEmail);
+  ok(other.r.token && other.ms < 900, 'another email is not slowed down');
+  const ovSusp = (await P('GET', '/overview', undefined, pt)).suspicious;
+  ok(ovSusp.some((e: any) => e.meta?.email === slowEmail), 'overview lists the suspicious email (red banner on the panel)');
   ok((await P('GET', '/requests', undefined, owner)).status === 401, 'restaurant owner token on /api/platform -> 401');
   ok((await P('GET', '/requests', undefined, priya)).status === 401, 'restaurant waiter token on /api/platform -> 401');
   ok((await P('GET', '/requests', undefined, g.token)).status === 401, 'guest token on /api/platform -> 401');

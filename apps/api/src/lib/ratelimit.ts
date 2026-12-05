@@ -20,6 +20,8 @@ export type Limiter = {
   blocked(key: string): boolean;
   /** counts one hit without checking (for failures only) */
   hit(key: string): void;
+  /** hits for this key inside the window */
+  count(key: string): number;
 };
 
 export function limiter(max: number, windowMs: number): Limiter {
@@ -32,6 +34,7 @@ export function limiter(max: number, windowMs: number): Limiter {
     r.push(now); sweep(now); return true;
   }) as Limiter;
   fn.blocked = (key) => recent(key).length >= max;
+  fn.count = (key) => recent(key).length;
   fn.hit = (key) => { const now = Date.now(); recent(key, now).push(now); sweep(now); };
   return fn;
 }

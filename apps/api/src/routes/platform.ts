@@ -31,6 +31,11 @@ const secret = () => new TextEncoder().encode(process.env.PLATFORM_JWT_SECRET ??
 // Only wrong passwords count. An address is blocked after 20 of them, and one address + email pair after 5 (so someone guessing
 // passwords from their own address cannot lock the real admin out from another address).
 const failsByIp = limiter(Number(process.env.PLATFORM_LOGIN_IP_FAILS ?? 20), 15 * 60 * 1000);
+// Across all addresses: after 10 wrong passwords for one email in an hour, every further attempt for it answers more slowly
+// (1 s, 2 s, 4 s ... up to 30 s), correct or not. Nothing is blocked, so nobody can lock the real admin out.
+const SLOW_AFTER = 10;
+const failsByEmail = limiter(1_000_000, 60 * 60 * 1000);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const failsByPair = limiter(Number(process.env.PLATFORM_LOGIN_PAIR_FAILS ?? 5), 15 * 60 * 1000);
 
 const unauthorized = (msg = 'Sign in first') => fail(401, msg);
@@ -61,8 +66,15 @@ platform.post('/login', zValidator('json', z.object({ email: z.string().email(),
   const { email, password } = c.req.valid('json');
   const ip = clientIp(c), pair = `${ip}|${email.toLowerCase()}`;
   if (failsByIp.blocked(ip) || failsByPair.blocked(pair)) fail(429, 'Too many wrong tries. Wait a few minutes.');
-  const [a] = await db.select().from(s.platformAdmins).where(eq(s.platformAdmins.email, email.toLowerCase()));
-  if (!a || !a.active || !bcrypt.compareSync(password, a.passwordHash)) { failsByIp.hit(ip); failsByPair.hit(pair); fail(400, 'Wrong email or password'); }
+  const key = email.toLowerCase();
+  const before = failsByEmail.count(key);
+  if (before >= SLOW_AFTER) await sleep(Math.min(30_000, 1000 * 2 ** (before - SLOW_AFTER)));
+  const [a] = await db.select().from(s.platformAdmins).where(eq(s.platformAdmins.email, key));
+  if (!a || !a.active || !bcrypt.compareSync(password, a.passwordHash)) {
+    failsByIp.hit(ip); failsByPair.hit(pair); failsByEmail.hit(key);
+    if (before + 1 === SLOW_AFTER) await audit(c, 'login.suspicious', { meta: { email: key, failures: SLOW_AFTER, window: '1h' } });
+    fail(400, 'Wrong email or password');
+  }
   const token = await new SignJWT({ kind: 'platform', sub: String(a!.id) }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('12h').sign(secret());
   c.set('admin', { id: a!.id, name: a!.name, email: a!.email });
   await audit(c, 'login');
@@ -115,7 +127,10 @@ platform.get('/overview', async (c) => {
   const due = await db.select().from(s.tenantRequests)
     .where(and(dsql`${s.tenantRequests.followUpAt} < ${endOfToday.toISOString()}::timestamptz`, dsql`${s.tenantRequests.status} not in ('live', 'rejected')`)).orderBy(s.tenantRequests.followUpAt);
   const u = await usage();
+  const suspicious = await db.select({ id: s.platformAudit.id, meta: s.platformAudit.meta, createdAt: s.platformAudit.createdAt }).from(s.platformAudit)
+    .where(and(eq(s.platformAudit.action, 'login.suspicious'), dsql`${s.platformAudit.createdAt} > now() - interval '24 hours'`)).orderBy(desc(s.platformAudit.id));
   return c.json({
+    suspicious,
     requests: Object.fromEntries(REQUEST_STATUSES.map((k) => [k, reqs.find((x) => x.status === k)?.n ?? 0])),
     restaurants: Object.fromEntries((['active', 'suspended', 'deactivated'] as const).map((k) => [k, rs.find((x) => x.status === k)?.n ?? 0])),
     ordersToday: [...u.values()].reduce((n, x) => n + x.ordersToday, 0),
