@@ -8,8 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { FEATURES, PLANS, REQUEST_STATUSES, TEMPLATES, type Plan, type TemplateName } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
-import { clientIp, onlyHost, platformHost, tenantUrl } from '../lib/hosts.js';
-import { limiter } from '../lib/ratelimit.js';
+import { onlyHost, platformHost, tenantUrl } from '../lib/hosts.js';
+import { clientIp, limiter } from '../lib/ratelimit.js';
 import { fail } from '../lib/service.js';
 import { clearTenantCache } from '../lib/tenant.js';
 import { applyTemplate } from '../lib/templates.js';
@@ -28,7 +28,10 @@ export const platform = new Hono();
 platform.use('*', onlyHost(platformHost));
 
 const secret = () => new TextEncoder().encode(process.env.PLATFORM_JWT_SECRET ?? 'dev-only-platform-secret-change-me');
-const loginLimit = limiter(Number(process.env.PLATFORM_LOGIN_LIMIT ?? 10), 15 * 60 * 1000);
+// Only wrong passwords count. An address is blocked after 20 of them, and one address + email pair after 5 (so someone guessing
+// passwords from their own address cannot lock the real admin out from another address).
+const failsByIp = limiter(Number(process.env.PLATFORM_LOGIN_IP_FAILS ?? 20), 15 * 60 * 1000);
+const failsByPair = limiter(Number(process.env.PLATFORM_LOGIN_PAIR_FAILS ?? 5), 15 * 60 * 1000);
 
 const unauthorized = (msg = 'Sign in first') => fail(401, msg);
 
@@ -55,10 +58,11 @@ const idParam = (c: Context, name = 'id') => { const n = Number(c.req.param(name
 
 // ---------- sign in ----------
 platform.post('/login', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(1).max(200) })), async (c) => {
-  if (!loginLimit(clientIp(c))) fail(429, 'Too many tries. Wait a few minutes.');
   const { email, password } = c.req.valid('json');
+  const ip = clientIp(c), pair = `${ip}|${email.toLowerCase()}`;
+  if (failsByIp.blocked(ip) || failsByPair.blocked(pair)) fail(429, 'Too many wrong tries. Wait a few minutes.');
   const [a] = await db.select().from(s.platformAdmins).where(eq(s.platformAdmins.email, email.toLowerCase()));
-  if (!a || !a.active || !bcrypt.compareSync(password, a.passwordHash)) fail(400, 'Wrong email or password');
+  if (!a || !a.active || !bcrypt.compareSync(password, a.passwordHash)) { failsByIp.hit(ip); failsByPair.hit(pair); fail(400, 'Wrong email or password'); }
   const token = await new SignJWT({ kind: 'platform', sub: String(a!.id) }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('12h').sign(secret());
   c.set('admin', { id: a!.id, name: a!.name, email: a!.email });
   await audit(c, 'login');

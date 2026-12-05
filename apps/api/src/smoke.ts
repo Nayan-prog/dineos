@@ -296,6 +296,15 @@ async function phase2() {
   for (let i = 0; i < 6; i++) rl.push((await pub('POST', '/tenant-requests', apply(i === 0 ? cloudSlug : `rl${i}${run}`), ipA)).status);
   ok(rl.slice(0, 5).every((x) => x === 201) && rl[5] === 429, `rate limit: 5 applications per address per hour, the 6th is refused (${rl.join(',')})`);
 
+  // two different callers (X-Real-IP) each get their own 5 applications; X-Forwarded-For is ignored
+  const rnd = () => `10.${23 + Math.floor(Math.random() * 3)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+  const ipD = rnd(), ipE = rnd();
+  const burst = async (ip: string, tag: string, n: number, extra: Record<string, string> = {}) => { const out: number[] = []; for (let i = 0; i < n; i++) out.push((await call('POST', '/public/tenant-requests', apply(`${tag}${i}${run}`), undefined, PRODUCT, { 'x-real-ip': ip, ...extra })).status); return out; };
+  const d5 = await burst(ipD, 'da', 5), e5 = await burst(ipE, 'ea', 5);
+  ok(d5.every((x) => x === 201) && e5.every((x) => x === 201), 'two different callers each get their own 5 applications');
+  ok((await burst(ipD, 'db', 1, { 'x-forwarded-for': '1.2.3.4' }))[0] === 429 && (await burst(ipE, 'eb', 1, { 'x-forwarded-for': '5.6.7.8' }))[0] === 429, 'each caller is limited after its own 5 (a fake X-Forwarded-For changes nothing)');
+  ok((await burst(ipD, 'dc', 1, { 'x-forwarded-for': rnd() }))[0] === 429, 'rotating X-Forwarded-For does not get around the limit');
+
   // --- slug-available / find ---
   const av = async (slug: string) => pub('GET', `/slug-available?slug=${encodeURIComponent(slug)}`);
   ok((await av('xyz')).reason === 'taken' && (await av('demo')).reason === 'reserved' && (await av('platform')).reason === 'reserved', 'slug check: existing restaurant is taken, demo and platform are reserved');
@@ -312,6 +321,17 @@ async function phase2() {
   ok(login.token && login.admin?.email, 'platform admin signs in on the platform address');
   ok((await P('POST', '/login', { email: login.admin.email, password: 'wrong-password' })).status === 400, 'wrong platform password is refused');
   ok((await P('POST', '/login', { email: login.admin.email, password: 'x' }, undefined, DEMO)).status === 404 && (await P('POST', '/login', { email: login.admin.email, password: 'x' }, undefined, PRODUCT)).status === 404, 'platform sign-in does not exist on a restaurant or product address');
+  // platform sign-in: only wrong passwords count, per address and per address + email, so one caller cannot lock out another
+  const adminEmail = login.admin.email as string, adminPass = process.env.PLATFORM_ADMIN_PASSWORD ?? 'platformpass1';
+  const ipF = rnd(), ipG = rnd(), ipH = rnd();
+  const tryLogin = (email: string, password: string, ip: string) => call('POST', '/platform/login', { email, password }, undefined, PLATFORM, { 'x-real-ip': ip });
+  const wrong: number[] = []; for (let i = 0; i < 6; i++) wrong.push((await tryLogin(adminEmail, 'bad-password-' + i, ipF)).status);
+  ok(wrong.slice(0, 5).every((x) => x === 400) && wrong[5] === 429, `platform sign-in: 5 wrong passwords for one email from one address, then 429 (${wrong.join(',')})`);
+  ok((await tryLogin(adminEmail, adminPass, ipG)).token, 'the same email still signs in from another address (an attacker cannot lock the admin out)');
+  ok((await tryLogin(adminEmail, adminPass, ipF)).status === 429, 'the blocked address + email pair stays blocked for 15 minutes');
+  ok((await tryLogin('someone.else@example.com', 'bad', ipF)).status === 400, 'the blocked address can still try a different email (pair limit, not address limit)');
+  const many: number[] = []; for (let i = 0; i < 21; i++) many.push((await tryLogin(`nobody${i}-${run}@example.com`, 'bad', ipH)).status);
+  ok(many.slice(0, 20).every((x) => x === 400) && many[20] === 429 && (await tryLogin(adminEmail, adminPass, ipH)).status === 429, 'platform sign-in: one address trying many emails is blocked after 20 wrong tries');
   const pt = login.token as string;
   ok((await P('GET', '/requests', undefined, owner)).status === 401, 'restaurant owner token on /api/platform -> 401');
   ok((await P('GET', '/requests', undefined, priya)).status === 401, 'restaurant waiter token on /api/platform -> 401');

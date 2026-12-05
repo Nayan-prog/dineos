@@ -4,8 +4,8 @@ import { eq } from 'drizzle-orm';
 import { applyInput, isSlug } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
-import { clientIp, onlyHost, productHost, tenantUrl } from '../lib/hosts.js';
-import { limiter } from '../lib/ratelimit.js';
+import { onlyHost, productHost, tenantUrl } from '../lib/hosts.js';
+import { clientIp, limiter } from '../lib/ratelimit.js';
 import { slugState } from '../lib/slugs.js';
 import { fail } from '../lib/service.js';
 

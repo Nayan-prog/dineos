@@ -23,5 +23,3 @@ export const onlyHost = (which: () => string) => async (c: Context, next: Next) 
   await next();
 };
 
-/** Caller's address for rate limits. Behind nginx, X-Real-IP is set by the proxy (the client cannot choose it). */
-export const clientIp = (c: Context) => c.req.header('x-real-ip') || (c.env as any)?.incoming?.socket?.remoteAddress || 'unknown';
