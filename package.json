@@ -10,6 +10,7 @@
     "db:seed": "pnpm --filter @dineos/api db:seed",
     "db:tenants": "pnpm --filter @dineos/api db:tenants",
     "db:reset": "pnpm --filter @dineos/api db:reset",
+    "demo:reset": "pnpm --filter @dineos/api demo:reset",
     "platform:admin": "pnpm --filter @dineos/api platform:admin",
     "lint": "eslint apps/web/src packages/core/src",
     "test:stale": "node scripts/stale-data.mjs",
