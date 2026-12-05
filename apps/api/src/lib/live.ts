@@ -38,4 +38,6 @@ export const room = {
   waiters: (rid: number) => `r:${rid}:waiters`,
   staff: (id: number) => `staff:${id}`,
   session: (id: number) => `session:${id}`,
+  /** every signed-in staff member of the restaurant (chefs included): for changes that every screen shows, like the menu */
+  all: (rid: number) => `r:${rid}:all`,
 };

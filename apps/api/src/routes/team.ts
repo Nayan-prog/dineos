@@ -8,7 +8,8 @@ import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { fail, log } from '../lib/service.js';
 import { emit, room } from '../lib/live.js';
-import { out } from '../lib/util.js';
+import { out, reply } from '../lib/util.js';
+import type { ActivityList, AlertList, MyStats, RestaurantSettings, StaffList, TeamOk, TeamShiftChange, TeamStaffCreated, TeamTaskRow } from '@dineos/shared';
 import { requireFeature, rid } from '../lib/tenant.js';
 
 export const team = new Hono();
@@ -43,7 +44,7 @@ team.get('/tasks', requireFeature('alerts'), async (c) => {
     if (t.takenBy === me.sub || t.assignedTo === me.sub) return true;
     return t.status !== 'done' && t.level >= 1 && (t.areaId === x.areaId || t.level === 2);
   });
-  return c.json({
+  return reply<AlertList>(c, {
     rules: { areaSecs: r.alertAreaSecs, managerSecs: r.alertManagerSecs },
     tasks: visible.map((t) => ({ ...t, assignedName: t.assignedTo ? names[t.assignedTo] : null, takenName: t.takenBy ? names[t.takenBy] : null, mine: t.takenBy === me.sub, ownTable: t.assignedTo === me.sub })),
   });
@@ -56,7 +57,7 @@ team.post('/tasks/:id/take', requireFeature('alerts'), async (c) => {
     .where(and(eq(s.tasks.id, Number(c.req.param('id'))), eq(s.tasks.restaurantId, rid(c)), eq(s.tasks.status, 'open'))).returning();
   if (!t) fail(409, 'Someone else is already on it');
   emit([room.waiters(rid(c)), room.team(rid(c))], { type: 'task.updated', taskId: t.id, status: t.status, level: t.level });
-  return c.json(t);
+  return reply<TeamTaskRow>(c, t);
 });
 
 team.post('/tasks/:id/done', requireFeature('alerts'), async (c) => {
@@ -70,7 +71,7 @@ team.post('/tasks/:id/done', requireFeature('alerts'), async (c) => {
     if (served.length) emit([room.team(rid(c)), room.session(t.sessionId)], { type: 'table.updated', tableId: t.tableId });
   }
   emit([room.waiters(rid(c)), room.team(rid(c))], { type: 'task.updated', taskId: t.id, status: t.status, level: t.level });
-  return c.json(t);
+  return reply<TeamTaskRow>(c, t);
 });
 
 // ---------------- staff & shifts ----------------
@@ -87,7 +88,7 @@ team.get('/staff', async (c) => {
   const stations = await db.select().from(s.stations).where(eq(s.stations.restaurantId, rid(c)));
   const areas = await db.select().from(s.areas).where(eq(s.areas.restaurantId, rid(c))).orderBy(asc(s.areas.sort));
   const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
-  return out(c, {
+  return out<StaffList>(c, {
     staff: people.map((p) => ({ ...p, tables: sections.filter((x) => x.staffId === p.id).map((x) => ({ id: x.tableId, code: x.code })) })),
     stations, areas, rules: { areaSecs: r.alertAreaSecs, managerSecs: r.alertManagerSecs },
   });
@@ -109,7 +110,8 @@ team.post('/staff', mgr, zValidator('json', staffInput), async (c) => {
     stationId: v.stationId ?? null, areaId: v.areaId ?? null, maxParallel: v.maxParallel, onDuty: false,
   }).returning({ id: s.staff.id, name: s.staff.name, role: s.staff.role });
   await log(rid(c), 'staff', `${x.name} joined as ${x.role}`, me.sub);
-  return c.json(x, 201);
+  emit([room.team(rid(c)), room.waiters(rid(c))], { type: 'staff.updated', staffId: x.id });
+  return reply<TeamStaffCreated>(c, x, 201);
 });
 
 /** Shift changes: station, area, max dishes at once, break, active.
@@ -134,7 +136,7 @@ team.patch('/staff/:id', zValidator('json', z.object({
   }
   if (v.onBreak !== undefined) await log(rid(c), 'shift', `${x.name} ${v.onBreak ? 'went on break' : 'is back on duty'}`, me.sub);
   emit([room.team(rid(c)), room.waiters(rid(c)), ...(x.stationId ? [room.station(rid(c), x.stationId)] : [])], { type: 'staff.updated', staffId: id });
-  return c.json({ id: x.id, onBreak: x.onBreak, maxParallel: x.maxParallel, stationId: x.stationId, areaId: x.areaId });
+  return reply<TeamShiftChange>(c, { id: x.id, onBreak: x.onBreak, maxParallel: x.maxParallel, stationId: x.stationId, areaId: x.areaId });
 });
 
 /** Replace a waiter's tables (sections). A table can belong to only one waiter. */
@@ -154,13 +156,13 @@ team.put('/staff/:id/tables', mgr, requireFeature('shifts'), zValidator('json', 
     await db.insert(s.waiterTables).values(tableIds.map((t) => ({ staffId: id, tableId: t })));
   }
   emit([room.team(rid(c)), room.waiters(rid(c))], { type: 'staff.updated', staffId: id });
-  return c.json({ ok: true });
+  return reply<TeamOk>(c, { ok: true });
 });
 
 // ---------------- settings ----------------
 team.get('/restaurant', async (c) => {
   const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
-  return out(c, r);
+  return out<RestaurantSettings>(c, r);
 });
 
 team.patch('/restaurant', requireStaff('owner', 'manager'), zValidator('json', z.object({
@@ -170,12 +172,13 @@ team.patch('/restaurant', requireStaff('owner', 'manager'), zValidator('json', z
   const v = c.req.valid('json');
   if (v.alertAreaSecs && v.alertManagerSecs && v.alertManagerSecs <= v.alertAreaSecs) fail(400, 'The manager step must come after the area step');
   const [r] = await db.update(s.restaurants).set(v).where(eq(s.restaurants.id, rid(c))).returning();
-  return c.json(r);
+  emit([room.all(rid(c))], { type: 'settings.updated' });
+  return reply<RestaurantSettings>(c, r);
 });
 
 team.get('/activity', async (c) => {
   const rows = await db.select().from(s.activity).where(eq(s.activity.restaurantId, rid(c))).orderBy(desc(s.activity.id)).limit(30);
-  return c.json(rows);
+  return reply<ActivityList>(c, rows);
 });
 
 /** My numbers today (profile): orders I took, tables I served, average minutes from ready to served */
@@ -186,5 +189,5 @@ team.get('/stats/me', async (c) => {
   const [sv] = await db.select({ m: dsql<number>`coalesce(avg(extract(epoch from (${s.orderItems.servedAt} - ${s.orderItems.readyAt})) / 60), 0)::float` }).from(s.orderItems)
     .innerJoin(s.orders, eq(s.orders.id, s.orderItems.orderId))
     .where(and(eq(s.orders.restaurantId, rid(c)), eq(s.orders.staffId, me.sub), dsql`${s.orderItems.servedAt} >= date_trunc('day', now())`, dsql`${s.orderItems.readyAt} is not null`));
-  return c.json({ tablesServed: o.tables, ordersTaken: o.orders, avgServeMin: Math.round(sv.m) });
+  return reply<MyStats>(c, { tablesServed: o.tables, ordersTaken: o.orders, avgServeMin: Math.round(sv.m) });
 });

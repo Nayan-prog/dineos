@@ -6,7 +6,8 @@ import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { claimItems, fail, log, notifyItem, raiseTask } from '../lib/service.js';
 import { emit, room } from '../lib/live.js';
-import { out } from '../lib/util.js';
+import { out, reply } from '../lib/util.js';
+import type { DoneList, KitchenClaimResult, KitchenOk, KitchenQueue, KitchenStockChange, StationList, StockList } from '@dineos/shared';
 import { requireFeature, rid } from '../lib/tenant.js';
 
 /** Station queues. Each dish goes to its station; all chefs at a station share one queue. */
@@ -26,7 +27,7 @@ async function ownStation(c: any, id: number) {
   return st!;
 }
 
-kitchen.get('/stations', async (c) => c.json(await db.select().from(s.stations).where(eq(s.stations.restaurantId, rid(c)))));
+kitchen.get('/stations', async (c) => reply<StationList>(c, await db.select().from(s.stations).where(eq(s.stations.restaurantId, rid(c)))));
 
 /** Queue for one station (chefs: their own station). Waiting is sorted remake → late → oldest. */
 kitchen.get('/queue', requireFeature('kitchenQueue'), async (c) => {
@@ -60,7 +61,7 @@ kitchen.get('/queue', requireFeature('kitchenQueue'), async (c) => {
     .innerJoin(s.sessions, eq(s.sessions.id, s.orderItems.sessionId)).innerJoin(s.stations, eq(s.stations.id, s.orderItems.stationId))
     .where(and(eq(s.orderItems.restaurantId, rid(c)), ne(s.orderItems.stationId, stationId!), inArray(s.sessions.tableId, tableIds), inArray(s.orderItems.status, ['waiting', 'cooking'])))
     .groupBy(s.sessions.tableId, s.stations.name, s.orderItems.status) : [];
-  return out(c, {
+  return out<KitchenQueue>(c, {
     station, me: claims.role === 'chef' ? { id: chef.id, maxParallel: chef.maxParallel, onBreak: chef.onBreak } : null, chefs, others,
     waiting: waiting.map(withWaiter), cooking: items.filter((i) => i.status === 'cooking').map(withWaiter),
     ready: items.filter((i) => i.status === 'ready').map(withWaiter),
@@ -71,7 +72,7 @@ kitchen.get('/queue', requireFeature('kitchenQueue'), async (c) => {
 kitchen.post('/claim', requireStaff('chef'), requireFeature('kitchenQueue'), zValidator('json', z.object({ ids: z.array(z.number().int()).min(1).max(10) })), async (c) => {
   const chef = await me(c);
   const n = await claimItems(rid(c), chef, c.req.valid('json').ids);
-  return c.json({ claimed: n });
+  return reply<KitchenClaimResult>(c, { claimed: n });
 });
 
 /** Mark ready → alerts the table's waiter */
@@ -88,7 +89,7 @@ kitchen.post('/items/:id/ready', async (c) => {
   await raiseTask(rid(c), d.tableId, it.sessionId, 'food_ready', `${it.qty} × ${d.name}`);
   await log(rid(c), 'ready', `${claims.name.split(' ')[0]} marked ${it.qty} × ${d.name} ready for ${d.code}`, claims.sub);
   await notifyItem(rid(c), id);
-  return c.json({ ok: true });
+  return reply<KitchenOk>(c, { ok: true });
 });
 
 /** Manager: hand a cooking dish back to the queue (chef left, wrong station…) */
@@ -98,7 +99,7 @@ kitchen.post('/items/:id/release', requireStaff('owner', 'manager', 'admin'), as
     .where(and(eq(s.orderItems.id, Number(c.req.param('id'))), eq(s.orderItems.restaurantId, rid(c)), eq(s.orderItems.status, 'cooking'))).returning();
   if (!it) fail(409, 'This dish is not cooking');
   await notifyItem(rid(c), it.id);
-  return c.json({ ok: true });
+  return reply<KitchenOk>(c, { ok: true });
 });
 
 /** Send a dish back (remake): goes to the top of the queue */
@@ -108,7 +109,7 @@ kitchen.post('/items/:id/remake', requireStaff('owner', 'manager', 'admin', 'wai
     .where(and(eq(s.orderItems.id, Number(c.req.param('id'))), eq(s.orderItems.restaurantId, rid(c)), inArray(s.orderItems.status, ['ready', 'served']))).returning();
   if (!it) fail(409, 'Only ready or served dishes can be sent back');
   await notifyItem(rid(c), it.id);
-  return c.json({ ok: true });
+  return reply<KitchenOk>(c, { ok: true });
 });
 
 /** Chef or manager: mark a dish out of stock / back in stock */
@@ -117,8 +118,8 @@ kitchen.patch('/dishes/:id/stock', zValidator('json', z.object({ available: z.bo
   const [d] = await db.update(s.dishes).set({ available: c.req.valid('json').available }).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, rid(c)))).returning();
   if (!d) fail(404, 'Dish not found');
   await log(rid(c), 'stock', `${d.name} marked ${d.available ? 'back in stock' : 'out of stock'}`, claims.sub);
-  emit([room.team(rid(c)), room.waiters(rid(c))], { type: 'staff.updated', staffId: claims.sub });
-  return c.json({ id: d.id, available: d.available });
+  emit([room.all(rid(c))], { type: 'menu.updated' }); // every screen that shows the menu or stock, chefs included
+  return reply<KitchenStockChange>(c, { id: d.id, available: d.available });
 });
 
 /** Chef: dishes I finished today */
@@ -129,7 +130,7 @@ kitchen.get('/done', requireStaff('chef'), async (c) => {
     .where(and(eq(s.orderItems.claimedBy, claims.sub), inArray(s.orderItems.status, ['ready', 'served']), dsql`${s.orderItems.readyAt} > now() - interval '18 hours'`))
     .orderBy(dsql`${s.orderItems.readyAt} desc`);
   const owners = await db.select({ tableId: s.waiterTables.tableId, name: s.staff.name }).from(s.waiterTables).innerJoin(s.staff, eq(s.staff.id, s.waiterTables.staffId)).where(eq(s.staff.restaurantId, rid(c)));
-  return c.json(rows.map((r) => ({ ...r, waiter: owners.find((o) => o.tableId === r.tableId)?.name ?? null })));
+  return reply<DoneList>(c, rows.map((r) => ({ ...r, waiter: owners.find((o) => o.tableId === r.tableId)?.name ?? null })));
 });
 
 /** Dishes of my station with their stock state and how many were made today (chefs: own station) */
@@ -143,5 +144,5 @@ kitchen.get('/stock', async (c) => {
     id: s.dishes.id, name: s.dishes.name, veg: s.dishes.veg, available: s.dishes.available,
     made: dsql<number>`coalesce((select sum(oi.qty) from order_items oi where oi.dish_id = ${s.dishes.id} and oi.status in ('ready','served') and oi.created_at >= date_trunc('day', now())), 0)::int`,
   }).from(s.dishes).where(and(eq(s.dishes.restaurantId, rid(c)), eq(s.dishes.stationId, stationId!))).orderBy(asc(s.dishes.name));
-  return c.json({ station, dishes });
+  return reply<StockList>(c, { station, dishes });
 });

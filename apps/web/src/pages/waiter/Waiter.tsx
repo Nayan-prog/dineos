@@ -50,7 +50,7 @@ export function WaiterHome() {
         <div className="flex flex-col gap-6">
           <Sec title="Needs someone" n={open.length} right={<Link to="/w/alerts" className="border-0 bg-transparent p-0 text-blue font-semibold text-[13.5px] [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)]">All alerts</Link>}>
             {open.length === 0 && <div className="border border-dashed border-edge rounded-[16px] p-5.5 text-dim text-center">All clear</div>}
-            {open.slice(0, 5).map((t: any) => <TaskRow key={t.id} t={t} rules={tasks.data.rules} onTake={() => act.mutate([t.id, 'take'])} />)}
+            {open.slice(0, 5).map((t: any) => <TaskRow key={t.id} t={t} rules={tasks.data!.rules} onTake={() => act.mutate([t.id, 'take'])} />)}
           </Sec>
           {mine.length > 0 && <Sec title="I'm handling" n={mine.length}>{mine.map((t: any) => <MineRow key={t.id} t={t} onDone={() => act.mutate([t.id, 'done'])} />)}</Sec>}
         </div>
@@ -147,8 +147,8 @@ function TakeOrderDesktop() {
   const list = filterDishes(dishes, cat, q);
   const send = useSendOrder();
   const submit = () => send.mutate(
-    { tableId: tableId!, sessionId: table.sessionId, reseat: !!guests, guestCount: g, items: cart.map(toOrderItem) },
-    { onSuccess: () => { toast(`Sent to the kitchen · ${cart.length} dishes for ${table.code}`); setCart([]); nav({ to: '/w/table/$id', params: { id: String(tableId) } }); } },
+    { tableId: tableId!, sessionId: table!.sessionId, reseat: !!guests, guestCount: g, items: cart.map(toOrderItem) },
+    { onSuccess: () => { toast(`Sent to the kitchen · ${cart.length} dishes for ${table!.code}`); setCart([]); nav({ to: '/w/table/$id', params: { id: String(tableId) } }); } },
   );
   const total = cartTotal(cart);
   const byGuest = cartGuestNos(cart);

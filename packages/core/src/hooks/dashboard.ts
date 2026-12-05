@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { Dashboard } from '@dineos/shared';
 import { useCore } from '../provider';
 import { qk } from '../keys';
 import type { QueryOpts } from './util';
@@ -8,7 +9,7 @@ import { useStations } from './manage';
 /** The manager's dashboard for today (days = 1) or the last 7 / 28 days */
 export function useDashboard(days = 1, opts: QueryOpts = {}) {
   const { api } = useCore();
-  return useQuery({ queryKey: qk.dashboard(days), queryFn: () => api(`/manage/dashboard?days=${days}`), enabled: opts.enabled, refetchInterval: opts.refetchInterval });
+  return useQuery({ queryKey: qk.dashboard(days), queryFn: () => api<Dashboard>(`/manage/dashboard?days=${days}`), enabled: opts.enabled, refetchInterval: opts.refetchInterval });
 }
 
 /** Station queues for managers: the stations, today's dashboard figures and one station's queue */

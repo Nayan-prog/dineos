@@ -1,12 +1,13 @@
 import { Hono } from 'hono';
 import { and, asc, desc, eq, gte, inArray, ne, sql as dsql } from 'drizzle-orm';
 import { z } from 'zod';
-import { dishInput } from '@dineos/shared';
+import { dishInput, type Analytics, type Category, type Customer, type Dashboard, type DishRecord } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
 import { requireStaff } from '../lib/auth.js';
 import { fail, log } from '../lib/service.js';
-import { out } from '../lib/util.js';
+import { out, reply } from '../lib/util.js';
+import { emit, room } from '../lib/live.js';
 import { requireFeature, rid } from '../lib/tenant.js';
 
 /** Manager team: dashboard, analytics, menu editing. Money is stripped for Admin by out(). */
@@ -109,7 +110,7 @@ manage.get('/dashboard', async (c) => {
     ...soldOut.map((d) => ({ kind: 'Stock', text: `${d.name} out of stock` })),
     ...loadByStation.slice(0, 1).map((x) => ({ kind: 'Load', text: `${x.name} station at ${x.load}%` })),
   ];
-  return out(c, {
+  return out<Dashboard>(c, {
     range: { days, compare: days === 1 ? 'last week' : `prev ${days} days` },
     attention,
     kpis: {
@@ -133,15 +134,16 @@ manage.get('/analytics', requireFeature('analytics'), async (c) => {
     .where(and(eq(s.orderItems.restaurantId, rid(c)), gte(s.orderItems.createdAt, since), ne(s.orderItems.status, 'cancelled'))).groupBy(s.dishes.name).orderBy(dsql`2 desc`).limit(10);
   const methods = await db.select({ method: s.bills.method, revenue: dsql<number>`sum(${s.bills.total})::int`, n: dsql<number>`count(*)::int` })
     .from(s.bills).where(and(eq(s.bills.restaurantId, rid(c)), gte(s.bills.paidAt, since))).groupBy(s.bills.method);
-  return out(c, { days, top, methods });
+  return out<Analytics>(c, { days, top, methods });
 });
 
 // ---------------- menu editing ----------------
-manage.get('/categories', async (c) => c.json(await db.select().from(s.categories).where(eq(s.categories.restaurantId, rid(c))).orderBy(asc(s.categories.sort))));
+manage.get('/categories', async (c) => reply<Category[]>(c, await db.select().from(s.categories).where(eq(s.categories.restaurantId, rid(c))).orderBy(asc(s.categories.sort))));
 
 manage.post('/categories', zValidator('json', z.object({ name: z.string().min(1).max(40) })), async (c) => {
   const [x] = await db.insert(s.categories).values({ restaurantId: rid(c), name: c.req.valid('json').name, sort: 99 }).returning();
-  return c.json(x, 201);
+  emit([room.all(rid(c))], { type: 'menu.updated' });
+  return reply<Category>(c, x, 201);
 });
 
 /** A category or station id from the request must belong to this restaurant. */
@@ -156,7 +158,8 @@ manage.post('/dishes', zValidator('json', dishInput), async (c) => {
   await ownCategoryStation(c, c.req.valid('json'));
   const [d] = await db.insert(s.dishes).values({ ...c.req.valid('json'), restaurantId: rid(c) }).returning();
   await log(rid(c), 'menu', `${d.name} added to the menu`, me.sub);
-  return c.json(d, 201);
+  emit([room.all(rid(c))], { type: 'menu.updated' });
+  return reply<DishRecord>(c, d, 201);
 });
 
 manage.patch('/dishes/:id', zValidator('json', dishInput.partial()), async (c) => {
@@ -166,7 +169,8 @@ manage.patch('/dishes/:id', zValidator('json', dishInput.partial()), async (c) =
   await ownCategoryStation(c, v);
   const [d] = await db.update(s.dishes).set(v).where(and(eq(s.dishes.id, Number(c.req.param('id'))), eq(s.dishes.restaurantId, rid(c)))).returning();
   if (!d) fail(404, 'Dish not found');
-  return out(c, d);
+  emit([room.all(rid(c))], { type: 'menu.updated' });
+  return out<DishRecord>(c, d);
 });
 
 manage.get('/customers', async (c) => {
@@ -174,5 +178,5 @@ manage.get('/customers', async (c) => {
   const rows = await db.select({ id: s.customers.id, name: s.customers.name, phone: s.customers.phone, visits: s.customers.visits,
     spend: dsql<number>`coalesce((select sum(b.total) from bills b join table_sessions ts on ts.id = b.session_id where ts.customer_id = ${s.customers.id} and ts.restaurant_id = ${rid(c)}),0)::int` })
     .from(s.customers).where(inArray(s.customers.id, db.select({ id: s.sessions.customerId }).from(s.sessions).where(eq(s.sessions.restaurantId, rid(c))) as any)).orderBy(desc(s.customers.visits)).limit(100);
-  return out(c, rows);
+  return out<Customer[]>(c, rows);
 });

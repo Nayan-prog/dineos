@@ -17,6 +17,8 @@ import { kitchen } from './routes/kitchen.js';
 import { team } from './routes/team.js';
 import { manage } from './routes/manage.js';
 import { publicApi } from './routes/public.js';
+import { reply } from './lib/util.js';
+import type { Tenant as TenantInfo } from '@dineos/shared';
 import { platform } from './routes/platform.js';
 
 export const app = new Hono();
@@ -32,7 +34,7 @@ app.use('/api/*', (c, next) => (hostless(c.req.path) ? next() : resolveTenant(c,
 
 app.get('/api/health', (c) => c.json({ ok: true }));
 // who am I talking to: the restaurant behind this address (restaurant hosts only; the product and platform hosts have no restaurant, so they get 404)
-app.get('/api/tenant', (c) => { const t = c.get('tenant'); return c.json({ name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding }); });
+app.get('/api/tenant', (c) => { const t = c.get('tenant'); return reply<TenantInfo>(c, { name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding }); });
 app.route('/api/public', publicApi);
 app.route('/api/platform', platform);
 app.route('/api/auth', auth);
@@ -58,6 +60,7 @@ app.get('/ws', upgradeWebSocket(async (c) => {
         if (cl.rid !== tenant.id) { ws.close(4003, 'wrong restaurant'); return; }
         if (cl.kind === 'guest') { join(room.session(cl.sessionId), ws); return; }
         join(room.staff(cl.sub), ws);
+        join(room.all(cl.rid), ws);
         if (cl.role === 'waiter') join(room.waiters(cl.rid), ws);
         else if (cl.role === 'chef') {
           const [x] = await db.select({ stationId: s.staff.stationId }).from(s.staff).where(eq(s.staff.id, cl.sub));

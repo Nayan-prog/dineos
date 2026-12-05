@@ -238,17 +238,17 @@ export function WaiterBillPage() {
   const [split, setSplit] = useState(1);
   const pay = usePayBill();
   const payNow = () => pay.mutate({ sessionId: sessionId!, method }, {
-    onSuccess: () => { toast(`${t.data.table.code} paid · table is free`); nav({ to: '/w/tables', replace: true }); },
+    onSuccess: () => { toast(`${t.data!.table.code} paid · table is free`); nav({ to: '/w/tables', replace: true }); },
     onError: (e) => toast((e as Error).message),
   });
   if (!t.data || (sessionId && !bill.data)) return <><MHead title="Bill" /><Loading /></>;
   if (!sessionId) return <><MHead title={`Bill · Table ${t.data.table.code}`} /><Empty>This table has no open order.</Empty></>;
-  const b = bill.data;
+  const b = bill.data!;
   const each = splitShare(b.total, split);
   const row = (l: string, v: string, big?: boolean) => <div className="flex items-center gap-2.5 justify-between" style={{ marginTop: big ? 4 : 0, fontSize: big ? 20 : 13.5, fontWeight: big ? 700 : 400, color: big ? 'var(--color-fg)' : 'var(--color-muted)' }}><span>{l}</span><span>{v}</span></div>;
   return (
     <>
-      <MHead title={`Bill · Table ${t.data.table.code}`} sub={`${t.data.session.guestCount} guests`} />
+      <MHead title={`Bill · Table ${t.data.table.code}`} sub={`${t.data.session!.guestCount} guests`} />
       <div className="bg-card rounded-[18px] py-1.5 px-4">
         {b.lines.map((l: any) => <div key={l.name + l.unitPrice} className="flex items-center gap-2.5 w-full border-0 border-b border-b-line bg-transparent p-0 text-fg text-left last:border-b-0 min-h-10"><span className="text-muted w-6.5">{l.qty}×</span><span className="flex-1 min-w-0">{l.name}</span><span>{money(l.qty * l.unitPrice)}</span></div>)}
       </div>
@@ -338,7 +338,7 @@ export function TakeOrderM() {
 
   const send = useSendOrder();
   const submit = () => send.mutate(
-    { tableId: tableId!, sessionId: table.sessionId, reseat: !!guests, guestCount: g, items: buildOrderItems(lines, mods, dish) },
+    { tableId: tableId!, sessionId: table!.sessionId, reseat: !!guests, guestCount: g, items: buildOrderItems(lines, mods, dish) },
     { onSuccess: () => { toast('Sent to the kitchen'); setReview(false); nav({ to: '/w/table/$id', params: { id: String(tableId) }, replace: true }); }, onError: (e) => toast((e as Error).message) },
   );
 

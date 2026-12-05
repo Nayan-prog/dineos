@@ -7,11 +7,14 @@ import { rt, type Timer } from './runtime';
 
 /** What each server event changes. Only these queries are refetched, never the whole cache. */
 const AFFECTS: Record<LiveEvent['type'], readonly (readonly unknown[])[]> = {
-  'order.created': [qk.orders(), qk.dashboard(), qk.kitchenQueue(), qk.tables(), ['table'], qk.tasks(), qk.activity(), qk.myStats(), ['g-session']],
-  'item.updated': [qk.kitchenQueue(), qk.done(), qk.orders(), qk.dashboard(), qk.tables(), ['table'], qk.activity(), qk.myStats(), ['g-session'], qk.tasks()],
+  'order.created': [qk.orders(), qk.dashboard(), qk.kitchenQueue(), qk.tables(), ['table'], qk.tasks(), qk.activity(), qk.myStats(), ['g-session'], ['bill']],
+  'item.updated': [qk.kitchenQueue(), qk.done(), qk.orders(), qk.dashboard(), qk.tables(), ['table'], qk.activity(), qk.myStats(), ['g-session'], qk.tasks(), ['bill']],
   'task.updated': [qk.tasks(), qk.dashboard(), qk.activity(), qk.tables(), ['table']],
-  'table.updated': [qk.tables(), ['table'], qk.dashboard(), qk.orders(), qk.bills(), ['bill'], qk.activity(), qk.myStats(), ['g-session']],
-  'staff.updated': [qk.kitchenQueue(), qk.staff(), qk.me(), qk.tables(), qk.dashboard()],
+  'table.updated': [qk.tables(), ['table'], qk.dashboard(), qk.orders(), qk.bills(), ['bill'], qk.activity(), qk.myStats(), ['g-session'], qk.staff()],
+  'staff.updated': [qk.kitchenQueue(), qk.staff(), qk.me(), qk.tables(), qk.dashboard(), qk.tasks(), qk.activity()],
+  'menu.updated': [qk.menu(), qk.stock(), qk.activity(), ['g-table']],
+  'settings.updated': [qk.settings(), qk.me(), qk.tenant(), qk.staff(), qk.dashboard()],
+  'areas.updated': [qk.areas(), qk.tables()],
 };
 
 /** Refetches the queries these events affect (the screen's active queries; unused cached data is just marked stale) */

@@ -5,7 +5,7 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 export type ApiOptions = { method?: string; body?: unknown; token?: string | null };
-export type Api = <T = any>(path: string, opts?: ApiOptions) => Promise<T>;
+export type Api = <T = unknown>(path: string, opts?: ApiOptions) => Promise<T>;
 
 export type ClientConfig = {
   baseUrl: string;
@@ -19,17 +19,17 @@ export type ClientConfig = {
 
 /** fetch wrapper: JSON in and out, bearer token, errors mapped to ApiError */
 export function createClient(cfg: ClientConfig): Api {
-  return async function api<T = any>(path: string, opts: ApiOptions = {}): Promise<T> {
+  return async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
     const token = opts.token === undefined ? cfg.getToken() : opts.token;
     const res = await rt.fetch(cfg.baseUrl + path, {
       method: opts.method ?? (opts.body ? 'POST' : 'GET'),
       headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
-    const json = await res.json().catch(() => ({}));
+    const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string } | null;
     if (res.status === 401 && opts.token === undefined) cfg.onAuthLost();
     if (json?.code === 'PAUSED') cfg.onPaused?.();
     if (!res.ok) throw new ApiError(res.status, json?.error ?? 'Something went wrong', json?.code);
-    return json as T;
+    return json as unknown as T;
   };
 }

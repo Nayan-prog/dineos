@@ -5,7 +5,7 @@ export type Storage = {
   remove(key: string): void | Promise<void>;
 };
 
-const isPromise = (x: unknown): x is Promise<unknown> => !!x && typeof (x as any).then === 'function';
+const isPromise = (x: unknown): x is Promise<unknown> => !!x && typeof (x as { then?: unknown }).then === 'function';
 
 /**
  * A small synchronous view of a Storage. With a synchronous adapter (localStorage) values are there immediately; with an

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { TASK_LABEL, type TaskKind } from '@dineos/shared';
+import { TASK_LABEL, type ActivityList, type AlertList, type TaskKind } from '@dineos/shared';
 import { useCore } from '../provider';
 import { qk } from '../keys';
 
@@ -23,16 +23,16 @@ const TASK_COLOR: Record<TaskKind, string> = { food_ready: '#5eb88a', call: '#7d
 /** Open service alerts plus the activity log, newest first. "Mark all read" is remembered on this device. */
 export function useNotifications(enabled = true) {
   const { api, kv, queryClient: qc } = useCore();
-  const tasks = useQuery({ queryKey: qk.tasks(), queryFn: () => api('/team/tasks'), enabled });
-  const activity = useQuery({ queryKey: qk.activity(), queryFn: () => api('/team/activity'), enabled });
+  const tasks = useQuery({ queryKey: qk.tasks(), queryFn: () => api<AlertList>('/team/tasks'), enabled });
+  const activity = useQuery({ queryKey: qk.activity(), queryFn: () => api<ActivityList>('/team/activity'), enabled });
   const read = useQuery({ queryKey: qk.notifRead(), queryFn: async () => Number(kv.get(READ_KEY) ?? 0) || 0, staleTime: Infinity });
   const lastRead = read.data ?? 0;
-  const fromTasks: Notice[] = (tasks.data?.tasks ?? []).filter((t: any) => t.status === 'open').map((t: any) => ({
-    id: 't' + t.id, cat: 'Orders', tag: t.table, color: TASK_COLOR[t.kind as TaskKind] ?? '#a1a1a8', title: `${t.table} · ${TASK_LABEL[t.kind as TaskKind] ?? t.kind}`,
+  const fromTasks: Notice[] = (tasks.data?.tasks ?? []).filter((t) => t.status === 'open').map((t) => ({
+    id: 't' + t.id, cat: 'Orders', tag: t.table, color: TASK_COLOR[t.kind] ?? '#a1a1a8', title: `${t.table} · ${TASK_LABEL[t.kind] ?? t.kind}`,
     sub: t.detail || (t.level === 2 ? 'Nobody took this one, manager alerted' : t.level === 1 ? 'Passed to the area' : 'Waiting for the table waiter'),
     at: new Date(t.createdAt).getTime(), tableId: t.tableId, unread: new Date(t.createdAt).getTime() > lastRead,
   }));
-  const fromLog: Notice[] = (activity.data ?? []).map((a: any) => {
+  const fromLog: Notice[] = (activity.data ?? []).map((a) => {
     const k = KIND[a.kind] ?? { cat: 'Alerts' as const, tag: '•', color: '#a1a1a8' };
     const at = new Date(a.createdAt).getTime();
     return { id: 'a' + a.id, cat: k.cat, tag: k.tag, color: k.color, title: a.text, sub: a.kind[0].toUpperCase() + a.kind.slice(1), at, unread: at > lastRead };

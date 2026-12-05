@@ -1,9 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
-import type { Role } from '@dineos/shared';
+import type { Me } from '@dineos/shared';
 import { createClient, type Api } from './client';
 import { createKv, type Kv, type Storage } from './storage';
 
-export type Me = { id: number; name: string; role: Role; stationId: number | null; areaId: number | null; maxParallel: number; onBreak: boolean; restaurantId: number };
+/** The signed-in staff member; the type lives in @dineos/shared (it is what the API sends) */
+export type { Me };
 export type StaffSession = { token: string; staff: Me };
 export type GuestSaved = { token: string; name: string };
 

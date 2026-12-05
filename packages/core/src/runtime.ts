@@ -2,7 +2,7 @@
  * The few things core needs from the JavaScript runtime. They exist in browsers and in React Native, but core is compiled without the DOM
  * library on purpose, so nothing browser-only (window, document, localStorage, location) can be used by mistake.
  */
-type Res = { ok: boolean; status: number; json(): Promise<any> };
+type Res = { ok: boolean; status: number; json(): Promise<unknown> };
 type Socket = { onopen: (() => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: (() => void) | null; close(): void };
 type Timer = unknown;
 export const rt = globalThis as unknown as {

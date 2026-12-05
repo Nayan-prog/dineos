@@ -1,5 +1,6 @@
 // Chef screens: pure helpers (no React data, no DOM) and the few hooks only chefs use.
 import { useQuery } from '@tanstack/react-query';
+import type { ActivityEntry, ActivityList, DoneRow, KitchenItem, KitchenOther, KitchenQueue } from '@dineos/shared';
 import { useCore } from '../provider';
 import { qk } from '../keys';
 import type { QueryOpts } from '../hooks/util';
@@ -7,13 +8,13 @@ import type { QueryOpts } from '../hooks/util';
 /** The activity log (newest first), for the "a dish was cancelled" stop notice */
 export function useChefActivity(opts: QueryOpts = {}) {
   const { api } = useCore();
-  return useQuery({ queryKey: qk.activity(), queryFn: () => api('/team/activity'), enabled: opts.enabled, refetchInterval: opts.refetchInterval });
+  return useQuery({ queryKey: qk.activity(), queryFn: () => api<ActivityList>('/team/activity'), enabled: opts.enabled, refetchInterval: opts.refetchInterval });
 }
 
-export type ChefTicket = { tableId: number; table: string; orderId: number; waiter: string | null; area: string; guests: number; items: any[]; oldest: string; target: number };
+export type ChefTicket = { tableId: number; table: string; orderId: number; waiter: string | null; area: string; guests: number; items: KitchenItem[]; oldest: string; target: number };
 
 /** A ticket = every dish of one table in the same state. */
-export function chefTickets(items: any[]): ChefTicket[] {
+export function chefTickets(items: KitchenItem[]): ChefTicket[] {
   const by = new Map<number, ChefTicket>();
   for (const i of items) {
     const t = by.get(i.tableId);
@@ -24,13 +25,13 @@ export function chefTickets(items: any[]): ChefTicket[] {
 }
 
 /** "Spicy · No onion · note" for a dish */
-export const chefDishNote = (i: any) => [i.spice, ...(i.options ?? []), i.note].filter(Boolean).join(' · ');
+export const chefDishNote = (i: Pick<KitchenItem, 'spice' | 'options' | 'note'>) => [i.spice, ...(i.options ?? []), i.note].filter(Boolean).join(' · ');
 
 /** Minutes it took to cook a finished dish */
-export const chefPrepMinutes = (r: any) => (r.claimedAt && r.readyAt ? Math.max(0, Math.round((new Date(r.readyAt).getTime() - new Date(r.claimedAt).getTime()) / 60000)) : 0);
+export const chefPrepMinutes = (r: Pick<DoneRow, 'claimedAt' | 'readyAt'>) => (r.claimedAt && r.readyAt ? Math.max(0, Math.round((new Date(r.readyAt).getTime() - new Date(r.claimedAt).getTime()) / 60000)) : 0);
 
 /** Dishes made, average prep minutes, % on time, from the "done today" rows */
-export function chefDoneStats(rows: any[]) {
+export function chefDoneStats(rows: DoneRow[]) {
   const prep = chefPrepMinutes;
   const made = rows.reduce((a, r) => a + r.qty, 0);
   const avg = rows.length ? Math.round(rows.reduce((a, r) => a + prep(r), 0) / rows.length) : 0;
@@ -39,15 +40,15 @@ export function chefDoneStats(rows: any[]) {
 }
 
 /** Desktop "cook together": the same dish waiting for 2+ dishes. [name, items][] */
-export function chefBatches(waiting: any[]): [string, any[]][] {
-  const groups = new Map<string, any[]>();
+export function chefBatches(waiting: KitchenItem[]): [string, KitchenItem[]][] {
+  const groups = new Map<string, KitchenItem[]>();
   for (const i of waiting) groups.set(i.name, [...(groups.get(i.name) ?? []), i]);
   return [...groups.entries()].filter(([, l]) => l.length > 1);
 }
 
 /** Phone "start together": the same dish waiting at 2+ tables */
-export function chefTableBatches(waiting: any[]): [string, any[]][] {
-  const by = new Map<string, any[]>();
+export function chefTableBatches(waiting: KitchenItem[]): [string, KitchenItem[]][] {
+  const by = new Map<string, KitchenItem[]>();
   for (const i of waiting) by.set(i.name, [...(by.get(i.name) ?? []), i]);
   return [...by.entries()].filter(([, l]) => new Set(l.map((x) => x.tableId)).size > 1);
 }
@@ -56,17 +57,17 @@ export function chefTableBatches(waiting: any[]): [string, any[]][] {
 export const chefCanStart = (onBreak: boolean, mine: number, count: number, limit: number) => !onBreak && mine + count <= limit;
 
 /** Warning for a waiting dish: ['Remake'|'Late soon'|'', colour] */
-export function chefWaitingFlag(i: any, minsSince: (d: string) => number): [string, string] {
+export function chefWaitingFlag(i: Pick<KitchenItem, 'remake' | 'createdAt' | 'prepMinutes'>, minsSince: (d: string) => number): [string, string] {
   return i.remake ? ['Remake', 'var(--color-red)'] : minsSince(i.createdAt) > i.prepMinutes * 0.7 ? ['Late soon', 'var(--color-amber)'] : ['', 'var(--color-dim)'];
 }
 
 /** The newest "dish cancelled" notice from the last 10 minutes that the chef has not dismissed yet */
-export const chefStopNotice = (activity: any[] | undefined, ackedId: number) =>
-  (activity ?? []).find((a: any) => a.kind === 'void' && a.id > ackedId && Date.now() - new Date(a.createdAt).getTime() < 10 * 60000);
+export const chefStopNotice = (activity: ActivityEntry[] | undefined, ackedId: number) =>
+  (activity ?? []).find((a) => a.kind === 'void' && a.id > ackedId && Date.now() - new Date(a.createdAt).getTime() < 10 * 60000);
 
 /** Everything the ticket screen shows about one table's dishes */
-export function chefTicketSummary(d: any, tableId: number, meId: number) {
-  const all: any[] = [...d.waiting, ...d.cooking, ...d.ready].filter((i) => i.tableId === tableId);
+export function chefTicketSummary(d: KitchenQueue, tableId: number, meId: number) {
+  const all: KitchenItem[] = [...d.waiting, ...d.cooking, ...d.ready].filter((i) => i.tableId === tableId);
   if (all.length === 0) return null;
   const active = all.filter((i) => i.status !== 'ready');
   const target = Math.max(...all.map((i) => i.prepMinutes));
@@ -75,14 +76,14 @@ export function chefTicketSummary(d: any, tableId: number, meId: number) {
   const late = Math.floor(secs / 60) - target;
   return {
     all, first: all[0], active, target, placed, secs, late, over: active.length > 0 && late > 0,
-    others: (d.others ?? []).filter((o: any) => o.tableId === tableId) as any[],
+    others: (d.others ?? []).filter((o) => o.tableId === tableId) as KitchenOther[],
     mineActive: active.filter((i) => i.status === 'cooking' && i.claimedBy === meId),
     barPct: Math.min(100, (secs / 60 / target) * 100),
   };
 }
 
 /** Dishes made in each of the last 6 hours: { hours: [h...], per: [n...], max } */
-export function chefDishesPerHour(rows: any[], now = new Date()) {
+export function chefDishesPerHour(rows: DoneRow[], now = new Date()) {
   const hours = Array.from({ length: 6 }, (_, i) => (now.getHours() - 5 + i + 24) % 24);
   const per = hours.map((h) => rows.filter((r) => r.readyAt && new Date(r.readyAt).getHours() === h).reduce((a, r) => a + r.qty, 0));
   return { hours, per, max: Math.max(1, ...per) };
@@ -99,8 +100,8 @@ export function chefShiftProgress(now = new Date()) {
 }
 
 /** Exact cook minutes of a finished dish (not rounded until shown) */
-const cookMinutesExact = (d: any) => (new Date(d.readyAt).getTime() - new Date(d.claimedAt).getTime()) / 60000;
+const cookMinutesExact = (d: Pick<DoneRow, 'claimedAt' | 'readyAt'>) => (new Date(d.readyAt ?? 0).getTime() - new Date(d.claimedAt ?? 0).getTime()) / 60000;
 /** Rounded cook minutes of one finished dish */
-export const chefCookMinutes = (d: any) => Math.round(cookMinutesExact(d));
+export const chefCookMinutes = (d: Pick<DoneRow, 'claimedAt' | 'readyAt'>) => Math.round(cookMinutesExact(d));
 /** Average cook minutes over all finished dishes (0 when none) */
-export const chefAvgCookMinutes = (rows: any[]) => (rows.length ? Math.round(rows.reduce((a, d) => a + cookMinutesExact(d), 0) / rows.length) : 0);
+export const chefAvgCookMinutes = (rows: Pick<DoneRow, 'claimedAt' | 'readyAt'>[]) => (rows.length ? Math.round(rows.reduce((a, d) => a + cookMinutesExact(d), 0) / rows.length) : 0);

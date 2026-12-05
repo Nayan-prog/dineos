@@ -1,13 +1,14 @@
 import { Hono, type Context } from 'hono';
 import { and, asc, eq, inArray, sql as dsql } from 'drizzle-orm';
 import { z } from 'zod';
-import { customerStartInput, customerVerifyInput, orderItemInput } from '@dineos/shared';
+import { customerStartInput, customerVerifyInput, orderItemInput, type GuestItemRecord, type GuestOk, type GuestOrderResult, type GuestSession, type GuestStartResult, type GuestTable, type GuestVerifyResult } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
 import { requireGuest, sign } from '../lib/auth.js';
 import { fail, notifyItem, openSessionFor, placeOrder, raiseTask, sessionTotals, waiterFor, log } from '../lib/service.js';
 import { emit, room } from '../lib/live.js';
 import { requireFeature, rid } from '../lib/tenant.js';
+import { reply } from '../lib/util.js';
 
 /** Customer QR flow (mobile web): Sign in → Verify → Name → Guests → Menu → Review → Track → Bill → Thanks */
 export const guest = new Hono();
@@ -29,7 +30,7 @@ export async function menuFor(rid: number) {
 guest.get('/table/:qr', async (c) => {
   const t = await tableByToken(c, c.req.param('qr'));
   const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
-  return c.json({ table: { id: t.id, code: t.code, seats: t.seats }, restaurant: { name: r.name, city: r.city, address: r.address, taxPercent: r.taxPercent }, menu: await menuFor(r.id) });
+  return reply<GuestTable>(c, { table: { id: t.id, code: t.code, seats: t.seats }, restaurant: { name: r.name, city: r.city, address: r.address, taxPercent: r.taxPercent }, menu: await menuFor(r.id) });
 });
 
 guest.post('/table/:qr/start', zValidator('json', customerStartInput), async (c) => {
@@ -41,7 +42,7 @@ guest.post('/table/:qr/start', zValidator('json', customerStartInput), async (c)
   // Plug in an SMS provider (MSG91, Twilio…) here. In development the code is printed.
   console.log(`[otp] ${phone} → ${code}`);
   const [known] = await db.select({ name: s.customers.name }).from(s.customers).where(and(eq(s.customers.restaurantId, rid(c)), eq(s.customers.phone, phone)));
-  return c.json({ sent: true, knownName: known?.name || null, devCode: process.env.DEV_OTP ? code : undefined });
+  return reply<GuestStartResult>(c, { sent: true, knownName: known?.name || null, devCode: process.env.DEV_OTP ? code : undefined });
 });
 
 guest.post('/table/:qr/verify', zValidator('json', customerVerifyInput), async (c) => {
@@ -66,7 +67,7 @@ guest.post('/table/:qr/verify', zValidator('json', customerVerifyInput), async (
     await db.update(s.sessions).set({ customerId: cust.id }).where(eq(s.sessions.id, ses.id));
   }
   const tok = await sign({ kind: 'guest', sub: cust.id, rid: rid(c), tableId: t.id, sessionId: ses!.id }, '6h');
-  return c.json({ token: tok, customer: { name: cust.name, phone: cust.phone }, needsName: !cust.name, needsGuests: isNew, sessionId: ses!.id });
+  return reply<GuestVerifyResult>(c, { token: tok, customer: { name: cust.name, phone: cust.phone }, needsName: !cust.name, needsGuests: isNew, sessionId: ses!.id });
 });
 
 const g = new Hono();
@@ -74,20 +75,20 @@ g.use('*', requireGuest);
 
 g.post('/name', zValidator('json', z.object({ name: z.string().min(1).max(60) })), async (c) => {
   await db.update(s.customers).set({ name: c.req.valid('json').name }).where(and(eq(s.customers.id, c.get('guest').sub), eq(s.customers.restaurantId, rid(c))));
-  return c.json({ ok: true });
+  return reply<GuestOk>(c, { ok: true });
 });
 
 g.post('/guests', zValidator('json', z.object({ count: z.number().int().min(1).max(30) })), async (c) => {
   const me = c.get('guest');
   await db.update(s.sessions).set({ guestCount: c.req.valid('json').count }).where(eq(s.sessions.id, me.sessionId));
   emit([room.team(rid(c))], { type: 'table.updated', tableId: me.tableId });
-  return c.json({ ok: true });
+  return reply<GuestOk>(c, { ok: true });
 });
 
 g.post('/orders', zValidator('json', z.object({ items: z.array(orderItemInput).min(1).max(40) })), async (c) => {
   const me = c.get('guest');
   const res = await placeOrder(rid(c), me.sessionId, c.req.valid('json').items, {});
-  return c.json({ orderId: res.order.id }, 201);
+  return reply<GuestOrderResult>(c, { orderId: res.order.id }, 201);
 });
 
 /** Everything the guest has ordered, with live status */
@@ -101,7 +102,7 @@ g.get('/session', async (c) => {
   const [r] = await db.select().from(s.restaurants).where(eq(s.restaurants.id, rid(c)));
   const [t] = await db.select({ code: s.tables.code }).from(s.tables).where(eq(s.tables.id, me.tableId));
   const [bill] = await db.select().from(s.bills).where(eq(s.bills.sessionId, me.sessionId));
-  return c.json({ session: { id: ses.id, status: ses.status, guestCount: ses.guestCount }, table: t.code, items, totals: await sessionTotals(me.sessionId, r.taxPercent), taxPercent: r.taxPercent, paid: !!bill });
+  return reply<GuestSession>(c, { session: { id: ses.id, status: ses.status, guestCount: ses.guestCount }, table: t.code, items, totals: await sessionTotals(me.sessionId, r.taxPercent), taxPercent: r.taxPercent, paid: !!bill });
 });
 
 const editable = async (sessionId: number, id: number) => {
@@ -118,7 +119,7 @@ g.patch('/items/:id', zValidator('json', z.object({ qty: z.number().int().min(1)
   const [row] = await db.update(s.orderItems).set(c.req.valid('json')).where(and(eq(s.orderItems.id, it.id), eq(s.orderItems.status, 'waiting'))).returning();
   if (!row) fail(409, 'The kitchen has started this dish, so it can no longer be changed');
   await notifyItem(rid(c), it.id);
-  return c.json(row);
+  return reply<GuestItemRecord>(c, row);
 });
 
 g.delete('/items/:id', async (c) => {
@@ -127,13 +128,13 @@ g.delete('/items/:id', async (c) => {
   const [row] = await db.update(s.orderItems).set({ status: 'cancelled' }).where(and(eq(s.orderItems.id, it.id), eq(s.orderItems.status, 'waiting'))).returning();
   if (!row) fail(409, 'The kitchen has started this dish, so it can no longer be cancelled');
   await notifyItem(rid(c), it.id);
-  return c.json({ ok: true });
+  return reply<GuestOk>(c, { ok: true });
 });
 
 g.post('/call', zValidator('json', z.object({ note: z.string().max(120).default('') })), async (c) => {
   const me = c.get('guest');
   await raiseTask(rid(c), me.tableId, me.sessionId, 'call', c.req.valid('json').note || 'Guest is calling');
-  return c.json({ ok: true });
+  return reply<GuestOk>(c, { ok: true });
 });
 
 g.post('/bill', zValidator('json', z.object({ method: z.enum(['cash', 'upi', 'card']) })), async (c) => {
@@ -143,7 +144,7 @@ g.post('/bill', zValidator('json', z.object({ method: z.enum(['cash', 'upi', 'ca
   const [t] = await db.select({ code: s.tables.code }).from(s.tables).where(eq(s.tables.id, me.tableId));
   await log(rid(c), 'bill', `${t.code} asked for the bill`);
   emit([room.team(rid(c))], { type: 'table.updated', tableId: me.tableId });
-  return c.json({ ok: true });
+  return reply<GuestOk>(c, { ok: true });
 });
 
 guest.route('/me', g);

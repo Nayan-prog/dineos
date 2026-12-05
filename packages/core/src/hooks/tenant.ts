@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import type { Branding, Feature, Features } from '@dineos/shared';
+import type { Feature, Tenant } from '@dineos/shared';
 import { useCore } from '../provider';
 import { qk } from '../keys';
 
-export type Tenant = { name: string; slug: string; plan: string; features: Features; branding: Branding };
+export type { Tenant };
 
 /** The restaurant behind this address: name, plan, which features are on, branding */
 export function useTenant() {

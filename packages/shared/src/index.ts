@@ -107,7 +107,13 @@ export type LiveEvent =
   | { type: 'item.updated'; itemId: number; status: ItemStatus; tableId: number; stationId: number }
   | { type: 'task.updated'; taskId: number; status: string; level: number }
   | { type: 'table.updated'; tableId: number }
-  | { type: 'staff.updated'; staffId: number };
+  | { type: 'staff.updated'; staffId: number }
+  /** a dish was added, changed or marked in / out of stock, or a category was added */
+  | { type: 'menu.updated' }
+  /** restaurant settings (name, tax, alert timings) changed */
+  | { type: 'settings.updated' }
+  /** a floor area was added */
+  | { type: 'areas.updated' };
 
 // ---------- helpers ----------
 export const rupees = (paise: number | null | undefined) =>
@@ -115,3 +121,4 @@ export const rupees = (paise: number | null | undefined) =>
 
 export const minutesSince = (d: string | Date) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000));
 export * from './platform';
+export * from './api';

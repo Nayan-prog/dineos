@@ -11,7 +11,8 @@
     "db:tenants": "pnpm --filter @dineos/api db:tenants",
     "db:reset": "pnpm --filter @dineos/api db:reset",
     "platform:admin": "pnpm --filter @dineos/api platform:admin",
-    "lint": "eslint apps/web/src packages/core/src"
+    "lint": "eslint apps/web/src packages/core/src",
+    "test:stale": "node scripts/stale-data.mjs"
   },
   "devDependencies": {
     "eslint": "^9.39.5",

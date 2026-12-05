@@ -26,6 +26,9 @@ export default [
     },
   },
 
+  // Core is fully typed: no `any` (the response types come from @dineos/shared)
+  { files: ['packages/core/src/**/*.{ts,tsx}'], plugins: { '@typescript-eslint': tseslint.plugin }, rules: { '@typescript-eslint/no-explicit-any': 'error' } },
+
   // Core: no browser, no react-native, nothing from the apps
   {
     files: ['packages/core/src/**/*.{ts,tsx}'],
