@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { DemoFill, demoBranding, demoLanding, writeProps } from '../demo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DEFAULT_TOKENS, DENSITIES, FONTS, RADII, THEMES, contrastRatio, readableOn,
@@ -183,7 +184,7 @@ export function RestaurantLook({ id }: { id: number }) {
             <div className={label}>Logo</div>
             <div className="flex items-center gap-3 mt-1.5 flex-wrap">
               {branding.logoUrl ? <img src={branding.logoUrl} alt="Logo" className="h-12 max-w-[160px] object-contain border border-edge rounded-[8px] p-1" /> : <span className="text-dim">No logo</span>}
-              <label className={btnGhost + ' cursor-pointer'}>Upload<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { void pick(e.target.files?.[0], (u) => setB('logoUrl', u)); e.target.value = ''; }} /></label>
+              <label className={btnGhost + ' cursor-pointer'}>Upload<input type="file" {...writeProps()} accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { void pick(e.target.files?.[0], (u) => setB('logoUrl', u)); e.target.value = ''; }} /></label>
               {branding.logoUrl && <button type="button" className={btnGhost} onClick={() => setB('logoUrl', undefined)}>Remove</button>}
             </div>
           </div>
@@ -198,7 +199,7 @@ export function RestaurantLook({ id }: { id: number }) {
             <div className={label}>Hero image</div>
             <div className="flex items-center gap-3 mt-1.5 flex-wrap">
               {landing.heroImage ? <img src={landing.heroImage} alt="Hero" className="h-14 w-24 object-cover border border-edge rounded-[8px]" /> : <span className="text-dim">No image</span>}
-              <label className={btnGhost + ' cursor-pointer'}>Upload<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { void pick(e.target.files?.[0], (u) => setL('heroImage', u)); e.target.value = ''; }} /></label>
+              <label className={btnGhost + ' cursor-pointer'}>Upload<input type="file" {...writeProps()} accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { void pick(e.target.files?.[0], (u) => setL('heroImage', u)); e.target.value = ''; }} /></label>
               {landing.heroImage && <button type="button" className={btnGhost} onClick={() => setL('heroImage', undefined)}>Remove</button>}
             </div>
           </div>
@@ -226,7 +227,7 @@ export function RestaurantLook({ id }: { id: number }) {
                   <button type="button" aria-label="Remove picture" className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full border border-edge bg-bg text-red text-[12px] leading-none p-0" onClick={() => setL('gallery', gallery.filter((x) => x !== u))}>×</button>
                 </span>
               ))}
-              {gallery.length < 12 && <label className={btnGhost + ' cursor-pointer'}>Add picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden" onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void (async () => { let next = gallery; for (const f of files) { await pick(f, (u) => { next = [...next, u].slice(0, 12); }); setL('gallery', next); } })(); }} /></label>}
+              {gallery.length < 12 && <label className={btnGhost + ' cursor-pointer'}>Add picture<input type="file" {...writeProps()} accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden" onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void (async () => { let next = gallery; for (const f of files) { await pick(f, (u) => { next = [...next, u].slice(0, 12); }); setL('gallery', next); } })(); }} /></label>}
             </div>
           </div>
         </Section>
@@ -236,7 +237,8 @@ export function RestaurantLook({ id }: { id: number }) {
         </Section>
 
         <div className="flex items-center gap-3 flex-wrap sticky bottom-0 py-3 bg-bg border-t border-t-line2">
-          <button type="button" className={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
+          <DemoFill onFill={() => { setMsg(''); setBranding((b) => ({ ...b, ...demoBranding() })); setLanding((l) => ({ ...l, ...demoLanding() })); }} />
+          <button type="button" className={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()} {...writeProps()}>{save.isPending ? 'Saving…' : 'Save'}</button>
           {dirty ? <span className="text-amber">Preview, not saved</span> : <span className="text-dim">Nothing to save</span>}
           {msg && <span className={msg.startsWith('Saved') ? 'text-green' : 'text-red'} role="status">{msg}</span>}
         </div>

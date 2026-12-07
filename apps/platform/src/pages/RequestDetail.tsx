@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DemoFill, demoNote } from '../demo';
+import { DemoFill, demoNote, demoSlug, writeProps } from '../demo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { PLANS, REQUEST_STATUSES, TEMPLATES, type Plan, type RequestStatus, type TemplateName } from '@dineos/shared';
@@ -44,7 +44,7 @@ export default function RequestDetail() {
   return (
     <>
       <Link to="/requests" className="text-blue font-semibold">← Requests</Link>
-      <PageHead title={r.restaurantName} sub={`Applied ${ago(r.createdAt)} · ${r.city || 'no city'}`} right={<Status s={r.status} />} />
+      <PageHead title={r.restaurantName} sub={`Applied ${ago(r.createdAt)} · ${r.city || 'no city'}`} right={<span>{r.isDemo && <span className="mr-3 text-taupe text-[12px] font-semibold uppercase tracking-wide">Demo · removed after 24 h</span>}<Status s={r.status} /></span>} />
       <div className="grid grid-cols-[1fr_1fr] gap-10 phone:grid-cols-1 phone:gap-0">
         <div>
           <Section title="Applicant">
@@ -53,16 +53,16 @@ export default function RequestDetail() {
           </Section>
           <Section title="Pipeline">
             <div className="grid grid-cols-3 gap-3 phone:grid-cols-1">
-              <label className={label}>Status<select className={input + ' capitalize'} value={r.status} onChange={(e) => patch.mutate({ status: e.target.value as RequestStatus })}>{REQUEST_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
-              <label className={label}>Plan<select className={input} value={r.plan ?? ''} onChange={(e) => patch.mutate({ plan: e.target.value || null })}><option value="">Not chosen</option>{(Object.keys(PLANS) as Plan[]).map((p) => <option key={p} value={p}>{PLAN_LABEL[p]}</option>)}</select></label>
-              <label className={label}>Follow-up date<input className={input} type="date" value={r.followUpAt ? new Date(r.followUpAt).toLocaleDateString('en-CA') : ''} onChange={(e) => patch.mutate({ followUpAt: e.target.value ? new Date(e.target.value + 'T09:00:00').toISOString() : null })} /></label>
+              <label className={label}>Status<select className={input + ' capitalize'} value={r.status} onChange={(e) => patch.mutate({ status: e.target.value as RequestStatus })} {...writeProps()}>{REQUEST_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+              <label className={label}>Plan<select className={input} value={r.plan ?? ''} onChange={(e) => patch.mutate({ plan: e.target.value || null })} {...writeProps()}><option value="">Not chosen</option>{(Object.keys(PLANS) as Plan[]).map((p) => <option key={p} value={p}>{PLAN_LABEL[p]}</option>)}</select></label>
+              <label className={label}>Follow-up date<input className={input} type="date" value={r.followUpAt ? new Date(r.followUpAt).toLocaleDateString('en-CA') : ''} onChange={(e) => patch.mutate({ followUpAt: e.target.value ? new Date(e.target.value + 'T09:00:00').toISOString() : null })} {...writeProps()} /></label>
             </div>
             {r.followUpAt && <div className="text-dim mt-2 text-[12.5px]">Follow up on {day(r.followUpAt)}</div>}
           </Section>
           <Section title="Notes">
             <form className="flex gap-2 mb-3" onSubmit={(e) => { e.preventDefault(); if (note.trim()) addNote.mutate(); }}>
               <input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (called, sent demo…)" maxLength={2000} />
-              <button className={btn} disabled={!note.trim() || addNote.isPending}>Add</button>
+              <button className={btn} disabled={!note.trim() || addNote.isPending} {...writeProps()}>Add</button>
             </form>
             <div className="mb-3 -mt-1 flex"><DemoFill label="Fill a demo note" onFill={() => setNote(demoNote())} /></div>
             {notes.length === 0 ? <Empty text="No notes yet" /> : notes.map((n) => (
@@ -96,10 +96,11 @@ export default function RequestDetail() {
               <div className="flex flex-col gap-3">
                 <label className={label}>Template<select className={input} value={template} onChange={(e) => setTemplate(e.target.value as TemplateName)}>{TEMPLATES.map((t) => <option key={t} value={t}>{TEMPLATE_LABEL[t]}</option>)}</select></label>
                 <label className={label}>Address (before -dineos)<input className={input} value={slug ?? r.wantedSlug} onChange={(e) => setSlug(e.target.value.toLowerCase())} maxLength={30} /></label>
+                <DemoFill onFill={() => { setTemplate(TEMPLATES[Math.floor(Math.random() * TEMPLATES.length)]); setSlug(demoSlug(r.restaurantName)); setErr(''); }} />
                 {slugInfo && !slugInfo.available && slug === null && <div className="text-red text-[13px]">The wanted address is {slugInfo.reason}. Change it above.</div>}
                 <div className="text-dim text-[12.5px]">Plan: <b className="text-fg">{r.plan ?? 'full'}</b> (set it in Pipeline). The owner gets {r.email} with a temporary password.</div>
                 {err && <div className="text-red text-[13.5px]" role="alert">{err}</div>}
-                <button className={btn + ' self-start'} disabled={create.isPending || r.status === 'rejected'} onClick={() => create.mutate()}>{create.isPending ? 'Creating…' : 'Create restaurant'}</button>
+                <button className={btn + ' self-start'} disabled={create.isPending || r.status === 'rejected'} onClick={() => create.mutate()} {...writeProps()}>{create.isPending ? 'Creating…' : 'Create restaurant'}</button>
                 {r.status === 'rejected' && <div className="text-dim text-[12.5px]">Move the request out of "rejected" first.</div>}
               </div>
             )}

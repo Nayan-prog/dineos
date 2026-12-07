@@ -13,9 +13,13 @@ Addresses ending in `.localhost` open in Chrome, Edge and Firefox without any se
 
 ## Fill with demo data
 
-While running `pnpm dev`, forms show a small blue "Fill with demo data" link that fills them with sample values: the Apply form, guest phone and name, Add dish, Add staff, Add table, the website settings, and in the platform panel the sign-in, request notes and Add a user. These links are not in production builds.
+Demo mode is one switch, `DEMO_SLUGS` in `.env` (here `demo,xyz,testcafe`). While it is set, forms show a small blue "Fill with demo data" link that fills them with sample values; you still press the form's own button. That covers:
 
-The sign-in helpers are different: "Fill as demo owner / waiter / chef" on sign-in (on a phone-sized screen, the "tap to fill" lines) and the guest's "use code 123456" appear on the restaurants listed in `DEMO_SLUGS` in `.env` (here `demo,xyz,testcafe`), in development and on the live demo alike. Other restaurants, such as one you create in the panel, never show them. The product site lists the same restaurants under "Try the live demo".
+- the product site: Apply (a new address such as `demo-cafe-4821`; the application is marked Demo and deleted after 24 h) and Find;
+- the three restaurants: owner / manager / admin and waiter / chef sign-in, the guest's phone, code 123456, name and number of guests, dishes, tables, areas, staff, waiters' tables, settings and the website;
+- the platform panel: the read-only demo viewer on the sign-in page, notes, creating a restaurant, adding a user and the Look editor.
+
+Restaurants that are not in `DEMO_SLUGS`, such as one you create in the panel, never show the links. Empty `DEMO_SLUGS` switches everything off. The product site lists the demo restaurants and the panel under "Try the live demo".
 
 ## Links
 
@@ -56,6 +60,7 @@ A guest signs in with any phone number. The one-time code is always **123456** i
 | Email | Password |
 |---|---|
 | admin@dineos.local | admin12345 |
+| viewer@dineos.local | viewer-demo-2026 (read-only demo viewer: every page, no changes) |
 
 ### Spice Route (demo)
 

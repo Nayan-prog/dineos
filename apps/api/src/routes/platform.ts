@@ -15,13 +15,15 @@ import { clearTenantCache } from '../lib/tenant.js';
 import { applyTemplate } from '../lib/templates.js';
 import { createDnsRecord } from '../lib/cloudflare.js';
 import { slugState } from '../lib/slugs.js';
+import { demoOn, demoViewer, isDemoSlug } from '../lib/demo.js';
+import type { PlatformDemoMode } from '@dineos/shared';
 
 /**
  * Our own panel's API. Answers only on PLATFORM_HOST. Its tokens are signed with PLATFORM_JWT_SECRET, a different secret from restaurant
  * tokens, so a restaurant (staff or guest) token is never accepted here and a platform token is never accepted by a restaurant.
  */
 declare module 'hono' {
-  interface ContextVariableMap { admin: { id: number; name: string; email: string } }
+  interface ContextVariableMap { admin: { id: number; name: string; email: string; role: 'owner' | 'viewer' } }
 }
 
 export const platform = new Hono();
@@ -39,6 +41,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const failsByPair = limiter(Number(process.env.PLATFORM_LOGIN_PAIR_FAILS ?? 5), 15 * 60 * 1000);
 
 const unauthorized = (msg = 'Sign in first') => fail(401, msg);
+export const READ_ONLY = 'Demo account is read-only';
+const isViewer = (c: Context) => c.get('admin')?.role === 'viewer';
 
 async function requirePlatform(c: Context, next: Next) {
   const h = c.req.header('authorization');
@@ -51,7 +55,8 @@ async function requirePlatform(c: Context, next: Next) {
   } catch { unauthorized('Session expired, sign in again'); }
   const [a] = await db.select().from(s.platformAdmins).where(eq(s.platformAdmins.id, id));
   if (!a || !a.active) unauthorized('This account is switched off');
-  c.set('admin', { id: a!.id, name: a!.name, email: a!.email });
+  if (a!.role === 'viewer' && !demoOn()) unauthorized('The demo account is switched off');
+  c.set('admin', { id: a!.id, name: a!.name, email: a!.email, role: a!.role === 'viewer' ? 'viewer' : 'owner' });
   await next();
 }
 
@@ -60,6 +65,9 @@ const audit = (c: Context, action: string, o: { restaurantId?: number; requestId
 
 const tempPassword = () => { const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'; return Array.from(randomBytes(12), (b) => A[b % A.length]).join(''); };
 const idParam = (c: Context, name = 'id') => { const n = Number(c.req.param(name)); if (!Number.isInteger(n) || n < 1) fail(404, 'Not found'); return n; };
+
+// ---------- demo mode (no sign-in): the sign-in page offers the read-only demo viewer, never any other account ----------
+platform.get('/demo-mode', async (c) => c.json<PlatformDemoMode>({ on: demoOn(), viewer: await demoViewer() }));
 
 // ---------- sign in ----------
 platform.post('/login', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(1).max(200) })), async (c) => {
@@ -75,13 +83,36 @@ platform.post('/login', zValidator('json', z.object({ email: z.string().email(),
     if (before + 1 === SLOW_AFTER) await audit(c, 'login.suspicious', { meta: { email: key, failures: SLOW_AFTER, window: '1h' } });
     fail(400, 'Wrong email or password');
   }
+  if (a!.role === 'viewer' && !demoOn()) fail(403, 'The demo account is switched off');
+  const role = a!.role === 'viewer' ? 'viewer' : 'owner';
   const token = await new SignJWT({ kind: 'platform', sub: String(a!.id) }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('12h').sign(secret());
-  c.set('admin', { id: a!.id, name: a!.name, email: a!.email });
+  c.set('admin', { id: a!.id, name: a!.name, email: a!.email, role });
   await audit(c, 'login');
-  return c.json({ token, admin: { id: a!.id, name: a!.name, email: a!.email } });
+  return c.json({ token, admin: { id: a!.id, name: a!.name, email: a!.email, role } });
 });
 
 platform.use('*', requirePlatform);
+// the demo viewer can look at everything and change nothing: every call that is not a read is refused, whatever the route
+platform.use('*', async (c, next) => {
+  if (isViewer(c) && c.req.method !== 'GET' && c.req.method !== 'HEAD') fail(403, READ_ONLY);
+  await next();
+});
+
+// The viewer is a public account, so real people's contact details are masked for it: applicants (except demo applications) and the users of
+// restaurants that are not demo restaurants. Real admins' emails and addresses in the audit log are hidden too.
+const maskEmail = (e: string | null) => (e ? e.replace(/^([^@]).*(@.*)$/, '$1•••$2') : e);
+const maskPhone = (p: string | null) => (p ? p.slice(0, 2) + '••••••' + p.slice(-2) : p);
+const forViewer = <T extends { phone: string; email: string; isDemo: boolean }>(c: Context, r: T): T => (isViewer(c) && !r.isDemo ? { ...r, phone: maskPhone(r.phone)!, email: maskEmail(r.email)! } : r);
+const EMAILISH = /[^\s@"]+@[^\s@"]+/g;
+const IPISH = /\b\d{1,3}(\.\d{1,3}){3}\b/g; // IPv4 in free text; keys named ip / email / phone are hidden whole (IPv6 included)
+function scrubMeta(meta: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta ?? {})) {
+    if (/email|ip|phone|password/i.test(k)) { out[k] = '(hidden)'; continue; }
+    out[k] = typeof v === 'string' ? v.replace(EMAILISH, '(hidden)').replace(IPISH, '(hidden)') : v;
+  }
+  return out;
+}
 platform.get('/me', (c) => c.json(c.get('admin')));
 
 // ---------- usage ----------
@@ -146,7 +177,7 @@ platform.get('/requests', zValidator('query', z.object({ status: z.enum(REQUEST_
     status ? eq(s.tenantRequests.status, status) : undefined,
     like ? or(ilike(s.tenantRequests.restaurantName, like), ilike(s.tenantRequests.ownerName, like), ilike(s.tenantRequests.email, like), ilike(s.tenantRequests.phone, like), ilike(s.tenantRequests.city, like), ilike(s.tenantRequests.wantedSlug, like)) : undefined,
   )).orderBy(desc(s.tenantRequests.createdAt)).limit(500);
-  return c.json({ requests: rows });
+  return c.json({ requests: rows.map((r) => forViewer(c, r)) });
 });
 
 async function requestOr404(id: number) {
@@ -161,7 +192,7 @@ platform.get('/requests/:id', async (c) => {
     .from(s.requestNotes).innerJoin(s.platformAdmins, eq(s.platformAdmins.id, s.requestNotes.adminId)).where(eq(s.requestNotes.requestId, r.id)).orderBy(desc(s.requestNotes.createdAt));
   const restaurant = r.restaurantId ? await db.select().from(s.restaurants).where(eq(s.restaurants.id, r.restaurantId)).then((x) => (x[0] ? tenantRow(x[0]) : null)) : null;
   const slug = r.restaurantId ? null : await slugState(r.wantedSlug, r.id);
-  return c.json({ request: r, notes, restaurant, slug });
+  return c.json({ request: forViewer(c, r), notes, restaurant, slug });
 });
 
 platform.patch('/requests/:id', zValidator('json', z.object({
@@ -290,7 +321,8 @@ const userRow = (x: typeof s.staff.$inferSelect) => ({ id: x.id, name: x.name, e
 platform.get('/tenants/:id/users', async (c) => {
   const r = await tenantOr404(idParam(c));
   const rows = await db.select().from(s.staff).where(eq(s.staff.restaurantId, r.id)).orderBy(s.staff.id);
-  return c.json({ users: rows.map(userRow) });
+  const mask = isViewer(c) && !isDemoSlug(r.slug); // the demo restaurants' sign-ins are public anyway
+  return c.json({ users: rows.map(userRow).map((u) => (mask ? { ...u, email: maskEmail(u.email), phone: maskPhone(u.phone)! } : u)) });
 });
 
 platform.post('/tenants/:id/users', zValidator('json', z.object({
@@ -342,7 +374,9 @@ platform.get('/audit', zValidator('query', z.object({
     .from(s.platformAudit).leftJoin(s.platformAdmins, eq(s.platformAdmins.id, s.platformAudit.adminId)).leftJoin(s.restaurants, eq(s.restaurants.id, s.platformAudit.restaurantId))
     .where(and(q.restaurantId ? eq(s.platformAudit.restaurantId, q.restaurantId) : undefined, q.requestId ? eq(s.platformAudit.requestId, q.requestId) : undefined, q.action ? ilike(s.platformAudit.action, q.action.replace(/[%_]/g, '') + '%') : undefined))
     .orderBy(desc(s.platformAudit.id)).limit(q.limit);
-  return c.json({ entries: rows });
+  if (!isViewer(c)) return c.json({ entries: rows });
+  const me = c.get('admin').name;
+  return c.json({ entries: rows.map((e) => ({ ...e, admin: e.admin && e.admin !== me ? 'Platform team' : e.admin, meta: scrubMeta(e.meta) })) });
 });
 
 // ---------- look & website: theme, design tokens, landing content, pictures ----------

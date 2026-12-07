@@ -17,6 +17,12 @@ export const tenantUrl = (slug: string) => {
   return `${local ? 'http' : 'https'}://${slug}${sfx}${local ? ':5173' : ''}`;
 };
 
+/** Our platform panel's address, e.g. https://platform-dineos.scaleagee.com (local: http://platform-dineos.localhost:5174) */
+export const platformUrl = () => {
+  const local = tenantSuffix().endsWith('.localhost');
+  return `${local ? 'http' : 'https'}://${platformHost()}${local ? ':5174' : ''}`;
+};
+
 /** Route guard: the route answers only on this host, on any other host it does not exist. */
 export const onlyHost = (which: () => string) => async (c: Context, next: Next) => {
   if (hostOf(c.req.header('host')) !== which()) return c.json({ error: 'Not found' }, 404);

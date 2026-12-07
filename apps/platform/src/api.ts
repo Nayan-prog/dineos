@@ -1,7 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 
 const KEY = 'dineos.platform';
-export type Admin = { id: number; name: string; email: string };
+/** role viewer = the public read-only demo account (older saved sessions have no role: treated as owner; the API decides anyway) */
+export type Admin = { id: number; name: string; email: string; role?: 'owner' | 'viewer' };
 
 export const session = {
   get(): { token: string; admin: Admin } | null { try { return JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { return null; } },

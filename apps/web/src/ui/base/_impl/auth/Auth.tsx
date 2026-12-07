@@ -75,7 +75,7 @@ export function Login({ kind = 'admin' }: { kind?: 'admin' | 'staff' }) {
       </form>
       {demoLogin && <div className="flex gap-4">{mode === 'pin'
         ? <><DemoButton label="Fill as demo waiter" onFill={() => { const [p, q] = demoLogin('pin', 'waiter'); setA(p); setB(q); }} /><DemoButton label="Fill as demo chef" onFill={() => { const [p, q] = demoLogin('pin', 'chef'); setA(p); setB(q); }} /></>
-        : <DemoButton label={`Fill as demo ${role.toLowerCase()}`} onFill={() => { const [e, p] = demoLogin('email', role); setA(e); setB(p); }} />}</div>}
+        : ['Owner', 'Manager', 'Admin'].map((r) => <DemoButton key={r} label={`Fill as demo ${r.toLowerCase()}`} onFill={() => { setRole(r); const [e, p] = demoLogin('email', r); setA(e); setB(p); setErr(''); }} />)}</div>}
     </Split>
   );
 }

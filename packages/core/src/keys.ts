@@ -2,8 +2,8 @@
 export const qk = {
   me: () => ['me'] as const,
   tenant: () => ['tenant'] as const,
-  /** product site: the public demo restaurants */
-  publicDemos: () => ['public', 'demos'] as const,
+  /** product site: demo mode and the demo restaurants */
+  publicDemoMode: () => ['public', 'demo-mode'] as const,
   tables: () => ['tables'] as const,
   table: (id: number | string) => ['table', Number(id)] as const,
   areas: () => ['areas'] as const,
