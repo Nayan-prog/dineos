@@ -2,8 +2,9 @@ import { SignJWT, jwtVerify } from 'jose';
 import type { Context, Next } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { Role } from '@dineos/shared';
+import { jwtSecret } from './secrets.js';
 
-const secret = new TextEncoder().encode(process.env.JWT_SECRET ?? 'dev-only-secret-change-me');
+const secret = new TextEncoder().encode(jwtSecret());
 
 export type StaffClaims = { kind: 'staff'; sub: number; rid: number; role: Role; name: string };
 export type GuestClaims = { kind: 'guest'; sub: number; rid: number; tableId: number; sessionId: number };
