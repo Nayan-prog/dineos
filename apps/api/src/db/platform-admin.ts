@@ -11,7 +11,12 @@ if (!email || !password || password.length < 8) {
   console.error('Set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD (at least 8 characters) in .env first.');
   await sql.end(); process.exit(1);
 }
-await db.insert(s.platformAdmins).values({ name: 'Platform admin', email, passwordHash: bcrypt.hashSync(password, 10) })
-  .onConflictDoUpdate({ target: s.platformAdmins.email, set: { passwordHash: bcrypt.hashSync(password, 10), active: true } });
+if (email === process.env.PLATFORM_DEMO_EMAIL?.trim().toLowerCase()) {
+  console.error('PLATFORM_ADMIN_EMAIL must not be the demo viewer (PLATFORM_DEMO_EMAIL).');
+  await sql.end(); process.exit(1);
+}
+// a real admin is always role owner
+await db.insert(s.platformAdmins).values({ name: 'Platform admin', email, passwordHash: bcrypt.hashSync(password, 10), role: 'owner' })
+  .onConflictDoUpdate({ target: s.platformAdmins.email, set: { passwordHash: bcrypt.hashSync(password, 10), active: true, role: 'owner' } });
 console.log(`Platform admin ready: ${email}`);
 await sql.end();

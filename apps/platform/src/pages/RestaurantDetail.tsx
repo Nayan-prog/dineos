@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DemoFill, demoUser } from '../demo';
+import { DemoFill, demoUser, writeProps } from '../demo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { FEATURES, PLANS, type Plan } from '@dineos/shared';
@@ -64,7 +64,7 @@ function FeaturesTab({ t, done }: { t: any; done: () => void }) {
           return (
             <div key={f} className="flex items-center justify-between py-3 border-b border-b-line2">
               <span>{FEATURE_LABEL[f] ?? f}</span>
-              <button role="switch" aria-checked={on} aria-label={FEATURE_LABEL[f]} onClick={() => toggle.mutate({ [f]: !on })} disabled={toggle.isPending}
+              <button role="switch" aria-checked={on} aria-label={FEATURE_LABEL[f]} onClick={() => toggle.mutate({ [f]: !on })} disabled={toggle.isPending} {...writeProps()}
                 className={'relative w-11 h-6 rounded-full border-0 [transition:background-color_var(--t-base)_var(--ease)] ' + (on ? 'bg-blue2' : 'bg-chip2')}>
                 <i className={'absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-[#fff] [transition:transform_var(--t-base)_var(--ease)] ' + (on ? 'translate-x-5' : '')} />
               </button>
@@ -76,7 +76,7 @@ function FeaturesTab({ t, done }: { t: any; done: () => void }) {
       <Section title="Plan">
         <div className="flex gap-2 items-center flex-wrap">
           <span className="text-muted">Current plan: <b className="text-fg capitalize">{t.plan}</b></span>
-          {(Object.keys(PLANS) as Plan[]).filter((p) => p !== t.plan).map((p) => <button key={p} className={btnGhost} onClick={() => setPlan(p)}>Switch to {p}</button>)}
+          {(Object.keys(PLANS) as Plan[]).filter((p) => p !== t.plan).map((p) => <button key={p} className={btnGhost} onClick={() => setPlan(p)} {...writeProps()}>Switch to {p}</button>)}
         </div>
         <div className="text-dim text-[12.5px] mt-2">Switching plan resets the features above to that plan's set.</div>
       </Section>
@@ -95,7 +95,7 @@ function StatusTab({ t, done }: { t: any; done: () => void }) {
       {(['active', 'suspended', 'deactivated'] as const).map((s) => (
         <div key={s} className="flex items-center justify-between gap-4 py-3 border-b border-b-line2">
           <div><div className="font-semibold capitalize">{s}</div><div className="text-muted text-[13px]">{info[s]}</div></div>
-          <button className={s === 'active' ? btn : btnDanger} disabled={t.status === s || set.isPending} onClick={() => setAsk(s)}>{t.status === s ? 'Current' : s === 'active' ? 'Activate' : s === 'suspended' ? 'Suspend' : 'Deactivate'}</button>
+          <button className={s === 'active' ? btn : btnDanger} disabled={t.status === s || set.isPending} onClick={() => setAsk(s)} {...writeProps()}>{t.status === s ? 'Current' : s === 'active' ? 'Activate' : s === 'suspended' ? 'Suspend' : 'Deactivate'}</button>
         </div>
       ))}
       {ask && <Confirm title={`${ask === 'active' ? 'Activate' : ask === 'suspended' ? 'Suspend' : 'Deactivate'} ${t.name}?`} text={info[ask]} action={ask === 'active' ? 'Activate' : ask === 'suspended' ? 'Suspend' : 'Deactivate'} danger={ask !== 'active'} onYes={() => set.mutate(ask)} onClose={() => setAsk(null)} />}
@@ -132,8 +132,8 @@ function UsersTab({ t }: { t: any }) {
           <div key={u.id} className="flex items-center justify-between gap-3 py-3 border-b border-b-line2 stagger flex-wrap">
             <div className="min-w-0"><span className={'font-semibold ' + (u.active ? '' : 'text-dim line-through')}>{u.name}</span> <span className="text-muted capitalize">· {u.role}</span><div className="text-dim text-[12.5px]">{u.email ?? u.phone}</div></div>
             <div className="flex gap-2">
-              {['owner', 'manager', 'admin'].includes(u.role) && <button className={btnGhost + ' !h-9'} disabled={reset.isPending} onClick={() => reset.mutate(u)}>Reset password</button>}
-              <button className={btnGhost + ' !h-9'} onClick={() => active.mutate({ u, on: !u.active })}>{u.active ? 'Disable' : 'Enable'}</button>
+              {['owner', 'manager', 'admin'].includes(u.role) && <button className={btnGhost + ' !h-9'} disabled={reset.isPending} onClick={() => reset.mutate(u)} {...writeProps()}>Reset password</button>}
+              <button className={btnGhost + ' !h-9'} onClick={() => active.mutate({ u, on: !u.active })} {...writeProps()}>{u.active ? 'Disable' : 'Enable'}</button>
             </div>
           </div>
         ))}
@@ -146,7 +146,7 @@ function UsersTab({ t }: { t: any }) {
           <label className={label}>Phone<input className={input} type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required minLength={8} /></label>
           <div className="col-span-2 phone:col-span-1 flex"><DemoFill onFill={() => setForm({ ...form, ...demoUser() })} /></div>
           {err && <div className="text-red text-[13.5px] col-span-2" role="alert">{err}</div>}
-          <button className={btn + ' self-start'} disabled={create.isPending}>{create.isPending ? 'Adding…' : 'Add user'}</button>
+          <button className={btn + ' self-start'} disabled={create.isPending} {...writeProps()}>{create.isPending ? 'Adding…' : 'Add user'}</button>
         </form>
       </Section>
     </>
@@ -164,7 +164,7 @@ function DnsTab({ t, done }: { t: any; done: () => void }) {
     <Section title="Address & DNS">
       {[['Address', t.url], ['Restaurant code', t.slug]].map(([k, v]) => <div key={k} className="flex justify-between py-2.5 border-b border-b-line2"><span className="text-muted">{k}</span><span className="break-all text-right">{v}</span></div>)}
       <div className="flex items-center justify-between py-3 border-b border-b-line2"><span className="text-muted">DNS record</span><Status s={t.dns === 'active' ? 'created' : 'missing'} /></div>
-      <div className="flex gap-2 mt-4 flex-wrap"><CopyButton text={t.url} label="Copy address" />{t.dns !== 'active' && <button className={btn} disabled={retry.isPending} onClick={() => retry.mutate()}>{retry.isPending ? 'Trying…' : 'Retry DNS'}</button>}</div>
+      <div className="flex gap-2 mt-4 flex-wrap"><CopyButton text={t.url} label="Copy address" />{t.dns !== 'active' && <button className={btn} disabled={retry.isPending} onClick={() => retry.mutate()} {...writeProps()}>{retry.isPending ? 'Trying…' : 'Retry DNS'}</button>}</div>
       {msg && <div className="text-muted mt-3" role="status">{msg}</div>}
     </Section>
   );

@@ -71,8 +71,12 @@ PLATFORM_ADMIN_PASSWORD=<strong password>
 
 # live demo: every guest sign-in code is 123456 (the API prints a warning at startup). Remove for a real restaurant.
 DEMO_OTP=1
-# live demo: these restaurants show the "Fill as demo" sign-in links and the guest code hint, and are listed on the product site
+# live demo, ONE switch: these restaurants and the product site show "Fill with demo data" on every form, the product site lists them,
+# and the panel offers its read-only demo viewer. Remove the line (and restart the API) to switch all of it off.
 DEMO_SLUGS=demo,xyz,testcafe
+# the panel's public read-only account (its password is shown on the panel's sign-in page): NOT your admin email or password
+PLATFORM_DEMO_EMAIL=demo@dineos.scaleagee.com
+PLATFORM_DEMO_PASSWORD=<any 8+ characters, it is public>
 
 # optional: automatic Cloudflare DNS for restaurants created in the panel
 CF_ZONE_ID=
@@ -93,10 +97,22 @@ Do **not** set `DEV_OTP` or `DEV_DEFAULT_SLUG` on the server (`DEV_OTP` is ignor
 ```bash
 cd /home/ubuntu/dineos
 pnpm db:push                                   # creates the tables in the empty database
-DEMO_SEED_CONFIRM=yes pnpm demo:seed-prod      # loads Spice Route, Urban Tadka, Brew & Bite and 5 sample requests
+DEMO_SEED_CONFIRM=yes pnpm demo:seed-prod      # loads Spice Route, Urban Tadka, Brew & Bite and 5 sample requests (and the demo viewer)
+pnpm platform:demo-viewer                      # (again any time) creates / updates the read-only panel account from PLATFORM_DEMO_*
 ```
 
-`demo:seed-prod` refuses unless `DEMO_SEED_CONFIRM=yes` is set, refuses if the database already has any restaurant, platform admin or request, and never drops anything. The platform admin comes from `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` (it refuses without them, or with a short password). The restaurant logins are the same as in `docs/LOCAL-DEMO.md` (for example `owner@spiceroute.in` / `demo12345`, waiters PIN 1111, chefs PIN 2222); they are public demo accounts. Because `DEMO_SLUGS=demo,xyz,testcafe` is set, their sign-in pages show "Fill as demo owner / waiter / chef" links, the guest code screen shows "use code 123456", and https://dineos.scaleagee.com lists them under "Try the live demo". Restaurants created later in the panel are not in `DEMO_SLUGS` and never show these helpers. Remove `DEMO_SLUGS` (and restart the API) to switch it all off.
+`demo:seed-prod` refuses unless `DEMO_SEED_CONFIRM=yes` is set, refuses if the database already has any restaurant, platform admin or request, and never drops anything. The platform admin comes from `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` (it refuses without them, or with a short password). The restaurant logins are the same as in `docs/LOCAL-DEMO.md` (for example `owner@spiceroute.in` / `demo12345`, waiters PIN 1111, chefs PIN 2222); they are public demo accounts.
+
+### Demo mode (`DEMO_SLUGS`)
+
+While `DEMO_SLUGS` is set:
+
+- every form on those three restaurants (sign-in, guest sign-in, dishes, tables, staff, settings, website) and on the product site (Apply, Find) has a "Fill with demo data" link; people still press the form's own button. Restaurants created later in the panel are not in `DEMO_SLUGS` and never show it.
+- https://dineos.scaleagee.com shows "Try the live demo": each restaurant's website, sign-in pages and a free table's QR link, and the panel.
+- the panel's sign-in page shows "Try the panel (demo, read-only)", which fills only the `PLATFORM_DEMO_EMAIL` account. That account can open every page but every change answers 403 "Demo account is read-only"; it sees real applicants' and real restaurants' contact details masked, and the audit log without emails or IP addresses. The real admin's login is never shown or filled.
+- applications sent with demo data carry a "Demo" badge in the panel (with a "Hide demo" filter) and are deleted after 24 hours, which frees their addresses.
+
+Remove `DEMO_SLUGS` and restart the API to switch all of it off: no fill links, no demo section, no demo account (the viewer cannot sign in and its sessions stop working).
 
 Table QR links are readable, for example https://demo-dineos.scaleagee.com/t/demo-t3.
 
@@ -160,7 +176,8 @@ sudo nginx -t && sudo systemctl reload nginx
 - https://demo-dineos.scaleagee.com/admin/login: `owner@spiceroute.in` / `demo12345` reaches the dashboard. The same login on xyz must fail.
 - Open https://demo-dineos.scaleagee.com/t/demo-t3, sign in with any phone and code 123456, place an order; it appears for chef Ravi (`/staff`, 9812200001, PIN 2222) without a reload (this checks `/ws` through Cloudflare and nginx).
 - Upload a logo in Settings and check it shows (this checks `/home/ubuntu/dineos-uploads` and its permissions).
-- https://dineos.scaleagee.com shows "Try the live demo" with the three restaurants; their /admin/login and /staff pages show the "Fill as demo" links.
+- https://dineos.scaleagee.com shows "Try the live demo" with the three restaurants and the panel; their /admin/login and /staff pages show the "Fill as demo" links.
+- https://platform-dineos.scaleagee.com/login: "Try the panel (demo, read-only)" signs in; the buttons are greyed out with "Demo account is read-only".
 - https://some-unknown-dineos.scaleagee.com answers "not found" (only if a DNS record exists for it).
 
 ## Updating later

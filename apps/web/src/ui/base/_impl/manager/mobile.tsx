@@ -1,4 +1,4 @@
-import { DemoFill, demoTableCode } from '../../../../demo';
+import { DemoFill, demoArea, demoRestaurant, demoTableCode } from '../../../../demo';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { QRCodeSVG } from 'qrcode.react';
@@ -397,6 +397,7 @@ export function AddTableM() {
           {list.map((a) => <button key={a.id} className={(a.id === area) ? "border-0 rounded-[17px] font-semibold inline-flex items-center h-10 py-0 px-4 text-[14px] bg-fg text-bg in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip lg on" : "border-0 rounded-[17px] font-semibold inline-flex items-center h-10 py-0 px-4 text-[14px] bg-chip text-muted in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip lg"} onClick={() => { setAreaId(a.id); setTouched(false); }}>{a.name}</button>)}
           <button className="rounded-[17px] font-semibold inline-flex items-center h-10 py-0 px-4 text-[14px] bg-transparent border border-edge text-[#b3b3b3] in-[.m-app]:relative in-[.m-app]:after:content-[''] in-[.m-app]:after:absolute in-[.m-app]:after:left-1/2 in-[.m-app]:after:top-1/2 in-[.m-app]:after:w-[max(100%,_44px)] in-[.m-app]:after:h-[max(100%,_44px)] in-[.m-app]:after:[transform:translate(-50%,_-50%)] mchip lg" onClick={() => setNewArea(newArea === null ? '' : null)}>+ New area</button>
         </div>
+        {newArea !== null && <div className="mt-2.5 flex"><DemoFill label="Fill a demo area name" onFill={() => setNewArea(demoArea())} /></div>}
         {newArea !== null && (
           <div className="flex items-center gap-2.5 mt-2.5">
             <input className="flex-1 min-w-0 w-full h-11.5 py-0 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent" placeholder="Area name" maxLength={40} value={newArea} onChange={(e) => setNewArea(e.target.value)} />
@@ -631,6 +632,7 @@ export function SettingsM({ f, setF, can, save, saving }: { f: any; setF: (f: an
     <>
       <MHead title="Settings" sub="Restaurant details" />
       {field('Restaurant name', 'name')}{field('Address', 'address')}{field('City', 'city')}{field('Tax (GST %)', 'taxPercent', true)}
+      {can && <DemoFill onFill={() => setF({ ...f, ...demoRestaurant() })} />}
       {can ? <button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={!f.name.trim() || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button> : <div className="text-dim text-[12.5px]">Only the owner or manager can change these.</div>}
     </>
   );

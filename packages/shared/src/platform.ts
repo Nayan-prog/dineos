@@ -27,5 +27,7 @@ export const applyInput = z.object({
   city: z.string().trim().max(80).default(''),
   wantedSlug: z.string().trim().toLowerCase().max(30),
   message: z.string().trim().max(1000).default(''),
+  /** sent by "Fill with demo data": kept only while the server's demo mode is on (tagged, deleted after 24 h) */
+  demo: z.boolean().optional(),
 });
 export type ApplyInput = z.infer<typeof applyInput>;

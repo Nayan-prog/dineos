@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { session } from './api';
+import { isViewer, READ_ONLY, writeProps } from './demo';
 
 export const input = 'w-full h-11 px-3.5 rounded-[12px] border border-edge bg-chip text-fg [outline:0] focus:border-blue';
 export const label = 'flex flex-col gap-1.5 text-[13px] text-muted';
@@ -43,7 +44,10 @@ export function Shell() {
           <button className="mt-2 border-0 bg-transparent p-0 text-blue font-semibold" onClick={() => { session.clear(); nav({ to: '/login' }); }}>Sign out</button>
         </div>
       </aside>
-      <main className="p-8 phone:p-4 min-w-0 [animation:page-in_var(--t-base)_var(--ease)]"><Outlet /></main>
+      <main className="p-8 phone:p-4 min-w-0 [animation:page-in_var(--t-base)_var(--ease)]">
+        {isViewer() && <div className="mb-6 pb-3 border-b border-b-line2 text-[13.5px] text-amber" role="status">Demo account · read-only. You can open everything and fill forms; saving is switched off ({READ_ONLY.toLowerCase()}).</div>}
+        <Outlet />
+      </main>
     </div>
   );
 }
@@ -73,7 +77,7 @@ export function Confirm({ title, text, action, danger, onYes, onClose }: { title
   return (
     <Modal title={title} onClose={onClose}>
       <p className="text-muted m-0 mb-5">{text}</p>
-      <div className="flex justify-end gap-2"><button className={btnGhost} onClick={onClose}>Cancel</button><button className={danger ? btnDanger : btn} onClick={() => { onYes(); onClose(); }}>{action}</button></div>
+      <div className="flex justify-end gap-2"><button className={btnGhost} onClick={onClose}>Cancel</button><button className={danger ? btnDanger : btn} onClick={() => { onYes(); onClose(); }} {...writeProps()}>{action}</button></div>
     </Modal>
   );
 }

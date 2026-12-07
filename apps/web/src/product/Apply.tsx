@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { usePublicSite } from '@dineos/core';
 import { A } from './main';
-import { DemoFill, demoPerson, demoPhone } from '../demo';
+import { DemoFill, demoApplication } from '../demo';
 
 const input = 'w-full h-11.5 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent';
 const label = 'flex flex-col gap-1.5 text-[13px] text-muted';
 const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '');
-
-const pickName = () => ['Riverside Grill', 'Masala Lane', 'Curry Leaf', 'The Spice Shed', 'Tandoor Tales'][Math.floor(Math.random() * 5)];
 
 type Check = { state: 'idle' | 'checking' | 'ok' | 'bad'; text: string };
 const REASON: Record<string, string> = { taken: 'That address is taken.', reserved: 'That address is reserved.', invalid: 'Use letters, numbers and hyphens (not at the start or end).' };
@@ -15,6 +13,7 @@ const REASON: Record<string, string> = { taken: 'That address is taken.', reserv
 export function Apply() {
   const [f, setF] = useState({ restaurantName: '', ownerName: '', phone: '', email: '', city: '', wantedSlug: '', message: '' });
   const [slugEdited, setSlugEdited] = useState(false);
+  const [isDemo, setIsDemo] = useState(false); // filled with demo data: the application is tagged and deleted after 24 h
   const [check, setCheck] = useState<Check>({ state: 'idle', text: '' });
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [done, setDone] = useState(false);
   const seq = useRef(0);
@@ -41,7 +40,7 @@ export function Apply() {
     e.preventDefault(); setErr('');
     if (check.state === 'bad') { setErr('Choose another address.'); return; }
     setBusy(true);
-    try { await site.apply.mutateAsync({ ...f, wantedSlug: f.wantedSlug.trim().toLowerCase() }); setDone(true); }
+    try { await site.apply.mutateAsync({ ...f, wantedSlug: f.wantedSlug.trim().toLowerCase(), ...(isDemo ? { demo: true } : {}) }); setDone(true); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
 
@@ -76,7 +75,8 @@ export function Apply() {
           <span className={'min-h-[1.2em] text-[13px] ' + (check.state === 'ok' ? 'text-green' : check.state === 'bad' ? 'text-red' : 'text-dim')} aria-live="polite">{check.text}</span>
         </label>
         <label className={label}>Message (optional)<textarea className={input + ' h-24 py-3 resize-none'} value={f.message} onChange={set('message')} maxLength={1000} placeholder="How many tables, what you need…" /></label>
-        <DemoFill onFill={() => { const owner = demoPerson(), name = pickName(); setSlugEdited(false); setF({ restaurantName: name, ownerName: owner, phone: demoPhone(), email: owner.split(' ')[0].toLowerCase() + '@example.test', city: 'Pune', wantedSlug: slugify(name) + Math.floor(Math.random() * 90 + 10), message: 'About 12 tables, two waiters and a small kitchen. We would like QR ordering.' }); }} />
+        <DemoFill where="product" onFill={() => { setSlugEdited(true); setIsDemo(true); setF(demoApplication()); }} />
+        {isDemo && <div className="text-dim text-[12.5px] -mt-2">Demo application: it is marked as a demo and removed after 24 hours.</div>}
         {err && <div className="text-red text-[13.5px]" role="alert">{err}</div>}
         <button className="h-12 rounded-brand-24 border-0 bg-brand text-brand-fg font-semibold text-[15px] active:enabled:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]" disabled={busy || check.state === 'bad'}>{busy ? 'Sending…' : 'Send application'}</button>
       </form>

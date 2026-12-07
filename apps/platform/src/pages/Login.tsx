@@ -2,12 +2,13 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { api, session } from '../api';
 import { btn, input, label } from '../ui';
-import { DemoFill, DEMO_ADMIN } from '../demo';
+import { usePlatformDemoMode } from '../demo';
 
 export default function Login() {
   const nav = useNavigate();
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const viewer = usePlatformDemoMode().data?.viewer; // only the read-only demo account, and only while demo mode is on
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try { const r = await api('/login', { body: { email, password }, anon: true }); session.set(r); nav({ to: '/' }); }
@@ -20,7 +21,7 @@ export default function Login() {
         <div><h1 className="m-0 text-[28px] font-bold tracking-[-.4px]">Sign in</h1><div className="text-muted mt-1">Platform team only</div></div>
         <label className={label}>Email<input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus required autoComplete="username" /></label>
         <label className={label}>Password<input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></label>
-        <DemoFill label="Fill the demo admin" onFill={() => { setEmail(DEMO_ADMIN.email); setPassword(DEMO_ADMIN.password); }} />
+        {viewer && <button type="button" data-demo-fill="" className="self-start border-0 bg-transparent p-0 text-blue text-[13px] font-semibold" onClick={() => { setEmail(viewer.email); setPassword(viewer.password); setErr(''); }}>Try the panel (demo, read-only)</button>}
         {err && <div className="text-red text-[13.5px]" role="alert">{err}</div>}
         <button className={btn + ' w-full h-12 rounded-[24px]'} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>

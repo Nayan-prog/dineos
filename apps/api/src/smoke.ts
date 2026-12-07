@@ -3,7 +3,8 @@
  * Run: pnpm --filter @dineos/api test:flow
  * Every request carries a Host header: the API finds the restaurant from it. The server under test needs
  * TENANT_SUFFIX=-dineos.localhost and a short TENANT_CACHE_MS (e.g. 300) so status / feature changes show up quickly.
- * Demo restaurants: give the API and this script the same DEMO_SLUGS (e.g. DEMO_SLUGS=demo,testcafe); both read ../../.env.
+ * Demo mode: give the API and this script the same DEMO_SLUGS (e.g. DEMO_SLUGS=demo,testcafe) and PLATFORM_DEMO_EMAIL / PLATFORM_DEMO_PASSWORD;
+ * both read ../../.env. The demo-off checks start a second API on OFF_API_PORT (default 4199) with DEMO_SLUGS empty, against the same database.
  */
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -12,6 +13,11 @@ import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { sql } from './db/client.js';
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { platform as platformRoutes, READ_ONLY } from './routes/platform.js';
+import { purgeDemoRequests } from './lib/demo.js';
+import { upsertDemoViewer } from './db/demo-viewer.js';
 
 const API = process.env.API_URL ?? 'http://localhost:4000/api';
 const SUFFIX = process.env.TENANT_SUFFIX ?? '-dineos.localhost';
@@ -25,9 +31,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** one request; `host` is the restaurant address the browser would be on (default: demo) */
 function call(method: string, path: string, body?: unknown, token?: string, host = DEMO, extra: Record<string, string> = {}): Promise<any> {
+  return callTo(API, method, path, body, token, host, extra);
+}
+/** the same, against another API (the demo-off server) */
+function callTo(base: string, method: string, path: string, body?: unknown, token?: string, host = DEMO, extra: Record<string, string> = {}): Promise<any> {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : undefined;
-    const req = http.request(API + path, { method, headers: { host, ...extra, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
+    const req = http.request(base + path, { method, headers: { host, ...extra, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
       let buf = ''; res.on('data', (d) => (buf += d)); res.on('end', () => {
         let json: any = {}; try { json = JSON.parse(buf); } catch { /* not json */ }
         resolve((Array.isArray(json) ? Object.assign(json, { status: res.statusCode }) : { status: res.statusCode, ...json }) as any);
@@ -325,10 +335,10 @@ async function phase2() {
   ok((await av(mySlug)).reason === 'taken', 'slug check: an address in an open request is taken');
 
   // --- Try the live demo ---
-  const demos = await pub('GET', '/demos');
+  const dm = await pub('GET', '/demo-mode');
   const wantDemos = DEMO_SLUGS.filter((x) => ['demo', 'xyz', 'testcafe'].includes(x)); // the seeded restaurants, in DEMO_SLUGS order
-  ok(demos.status === 200 && Array.isArray(demos) && demos.map((d: any) => d.slug).join() === wantDemos.join() && demos.every((d: any) => d.name && d.theme && d.url.includes(d.slug + SUFFIX) && !('id' in d)), `/api/public/demos lists the DEMO_SLUGS restaurants with name, theme and address (${demos.map?.((d: any) => d.slug).join(',') || 'none'})`);
-  ok((await pub('GET', '/demos', undefined, ipC, DEMO)).status === 404 && (await pub('GET', '/demos', undefined, ipC, PLATFORM)).status === 404, '/api/public/demos answers only on the product address');
+  ok(dm.status === 200 && dm.on === DEMO_SLUGS.length > 0 && dm.restaurants.map((d: any) => d.slug).join() === wantDemos.join() && dm.restaurants.every((d: any) => d.name && d.theme && d.url.includes(d.slug + SUFFIX) && !('id' in d) && (d.guestUrl === null || d.guestUrl.startsWith(d.url + '/t/'))), `/api/public/demo-mode: on, and the DEMO_SLUGS restaurants with name, theme, address and a guest QR link (${dm.restaurants?.map((d: any) => d.slug).join(',') || 'none'})`);
+  ok((await pub('GET', '/demo-mode', undefined, ipC, DEMO)).status === 404 && (await pub('GET', '/demo-mode', undefined, ipC, PLATFORM)).status === 404, '/api/public/demo-mode answers only on the product address');
   const free = await av('free' + run);
   ok(free.available === true && free.url.includes('free' + run + SUFFIX), 'slug check: a free address is available and shows its URL');
   ok((await pub('GET', '/slug-available?slug=x', undefined, ipC, DEMO)).status === 404, 'slug check on a restaurant address -> 404');
@@ -615,8 +625,122 @@ async function phase4() {
   ok((await call('PATCH', `/platform/tenants/${cafeId}/look`, { theme: 'base' }, owner, PLATFORM)).status === 401, 'a restaurant owner token cannot change a look');
 }
 
+/** every file under a folder */
+const walkFiles = (d: string): string[] => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walkFiles(p) : [p]; });
+
+/** Demo mode safety: the viewer is read-only everywhere, real logins never leak, demo applications go away, and "off" really is off */
+async function phaseDemo() {
+  console.log('— demo mode safety —');
+  const ip = { 'x-real-ip': '10.41.0.' + Math.floor(Math.random() * 250) };
+  const P = (method: string, path: string, body?: unknown, token?: string) => call(method, '/platform' + path, body, token, PLATFORM, ip);
+  const ownerEmail = (process.env.PLATFORM_ADMIN_EMAIL ?? 'admin@dineos.test').toLowerCase(), ownerPass = process.env.PLATFORM_ADMIN_PASSWORD ?? 'platformpass1';
+  const owner = (await P('POST', '/login', { email: ownerEmail, password: ownerPass })).token as string;
+  ok(!!owner, 'demo: the real admin signs in');
+  const leaks = (x: unknown) => { const t = JSON.stringify(x).toLowerCase(); return t.includes(ownerEmail) || t.includes(ownerPass.toLowerCase()); };
+
+  // the viewer account: from PLATFORM_DEMO_EMAIL when set (as on the server), otherwise a throwaway one made here
+  let vEmail = process.env.PLATFORM_DEMO_EMAIL?.trim().toLowerCase(), vPass = process.env.PLATFORM_DEMO_PASSWORD ?? '';
+  if (!vEmail) {
+    vEmail = `viewer-${Math.random().toString(36).slice(2, 8)}@smoke.example`; vPass = 'viewer-' + Math.random().toString(36).slice(2, 10);
+    await sql`insert into platform_admins (name, email, password_hash, role) values ('Smoke viewer', ${vEmail}, ${bcrypt.hashSync(vPass, 4)}, 'viewer')`;
+    console.log('  (PLATFORM_DEMO_EMAIL is not set: the sign-in page offer is not checked)');
+  }
+  const pdm = await call('GET', '/platform/demo-mode', undefined, undefined, PLATFORM, ip);
+  if (process.env.PLATFORM_DEMO_EMAIL) ok(pdm.on === true && pdm.viewer?.email === vEmail && pdm.viewer?.password === vPass, '/api/platform/demo-mode offers the read-only demo viewer while demo mode is on');
+  ok(!leaks(pdm) && pdm.viewer?.email !== ownerEmail, '/api/platform/demo-mode never contains the real admin');
+  ok((await call('GET', '/platform/demo-mode', undefined, undefined, PRODUCT, ip)).status === 404, '/api/platform/demo-mode answers only on the platform address');
+  ok(!leaks(await call('GET', '/public/demo-mode', undefined, undefined, PRODUCT, ip)), '/api/public/demo-mode never contains the real admin');
+
+  const vl = await P('POST', '/login', { email: vEmail, password: vPass });
+  const viewer = vl.token as string;
+  ok(!!viewer && vl.admin?.role === 'viewer' && (await P('GET', '/me', undefined, viewer)).role === 'viewer', 'demo viewer signs in, role viewer');
+  ok((await P('GET', '/me', undefined, owner)).role === 'owner', 'the real admin is role owner');
+
+  // every platform route that changes something answers 403 to the viewer (taken from the router itself, so a new route is covered too)
+  const tenants = (await P('GET', '/tenants', undefined, owner)).tenants as any[];
+  const demoT = tenants.find((t) => t.slug === 'demo'), xyzT = tenants.find((t) => t.slug === 'xyz');
+  const users = (await P('GET', `/tenants/${xyzT.id}/users`, undefined, owner)).users as any[];
+  const reqs = (await P('GET', '/requests', undefined, owner)).requests as any[];
+  const fill = (p: string) => p.replace(':uid', String(users[0].id)).replace(':file', 'abcdefgh1234.png').replace(':id', String(p.startsWith('/requests') ? reqs[0].id : xyzT.id));
+  const writes = platformRoutes.routes.filter((r) => !['GET', 'HEAD', 'ALL', 'OPTIONS'].includes(r.method) && r.path !== '/login');
+  const before = await sql`select (select count(*)::int from platform_audit_log) as audit, (select count(*)::int from request_notes) as notes, (select count(*)::int from restaurants) as rs, (select string_agg(status::text || plan || features::text, ',' order by id) from restaurants) as st, (select count(*)::int from staff) as staff, (select string_agg(status::text, ',' order by id) from tenant_requests) as rq`;
+  const refused: string[] = [], let_through: string[] = [];
+  for (const r of writes) {
+    const res = await P(r.method, fill(r.path), { status: 'suspended', text: 'x', plan: 'basic', name: 'Viewer Was Here', email: 'v@x.test', phone: '9999999999', role: 'owner', active: false, theme: 'base', analytics: false, template: 'cafe' }, viewer);
+    (res.status === 403 && res.error === READ_ONLY ? refused : let_through).push(`${r.method} ${r.path}`);
+  }
+  const after = await sql`select (select count(*)::int from platform_audit_log) as audit, (select count(*)::int from request_notes) as notes, (select count(*)::int from restaurants) as rs, (select string_agg(status::text || plan || features::text, ',' order by id) from restaurants) as st, (select count(*)::int from staff) as staff, (select string_agg(status::text, ',' order by id) from tenant_requests) as rq`;
+  ok(writes.length >= 12 && let_through.length === 0, `demo viewer gets 403 "${READ_ONLY}" on every platform mutation (${refused.length} of ${writes.length} routes${let_through.length ? '; NOT refused: ' + let_through.join(', ') : ''})`);
+  ok(JSON.stringify(before) === JSON.stringify(after), 'nothing changed in the database after the viewer tried every mutation');
+
+  // the viewer can open every page; no answer contains the real admin's login
+  const reads = platformRoutes.routes.filter((r) => r.method === 'GET' && r.path !== '/demo-mode' && !r.path.includes('*'));
+  const leaked: string[] = [], failed: string[] = [];
+  for (const r of reads) {
+    const res = await P('GET', fill(r.path).replace(':id', String(demoT.id)), undefined, viewer);
+    if (res.status !== 200) failed.push(`${r.path} ${res.status}`);
+    if (leaks(res)) leaked.push(r.path);
+  }
+  ok(failed.length === 0, `demo viewer opens every platform page (${reads.length} GET routes${failed.length ? '; failed: ' + failed.join(', ') : ''})`);
+  // a real admin's email and an address in the audit log are hidden from the viewer, not from the owner
+  await sql`insert into platform_audit_log (admin_id, action, meta) values ((select id from platform_admins where email = ${ownerEmail}), 'login.suspicious', ${JSON.stringify({ email: ownerEmail, ip: '203.0.113.7', note: `from 198.51.100.4 by ${ownerEmail}` })}::jsonb)`;
+  const vAudit = await P('GET', '/audit?limit=500', undefined, viewer), oAudit = await P('GET', '/audit?limit=500', undefined, owner);
+  ok(leaked.length === 0 && !leaks(vAudit) && !JSON.stringify(vAudit).includes('203.0.113.7') && !JSON.stringify(vAudit).includes('198.51.100.4'), `no viewer answer contains the real admin's email or password, and the audit log hides emails and IP addresses${leaked.length ? ' (leaked: ' + leaked.join(', ') + ')' : ''}`);
+  ok(JSON.stringify(oAudit).includes('203.0.113.7') && JSON.stringify(oAudit).includes(ownerEmail), 'the real admin still sees the full audit log');
+  // applicants' contact details: masked for the viewer except demo applications
+  const realReq = reqs.find((r) => !r.isDemo);
+  const vReq = (await P('GET', `/requests/${realReq.id}`, undefined, viewer)).request;
+  ok(vReq.phone !== realReq.phone && vReq.phone.includes('•') && vReq.email !== realReq.email && (await P('GET', `/requests/${realReq.id}`, undefined, owner)).request.phone === realReq.phone, "the viewer sees a real applicant's phone and email masked; the admin sees them");
+  const xyzUsers = (await P('GET', `/tenants/${xyzT.id}/users`, undefined, viewer)).users;
+  ok(DEMO_SLUGS.includes('xyz') || xyzUsers.every((u: any) => !u.email || u.email.includes('•')), "the viewer sees a non-demo restaurant's user emails masked");
+
+  // the built pages never carry the real admin's login (only scanned when a build exists)
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const files = ['apps/web/dist', 'apps/platform/dist'].map((d) => join(root, d)).filter(existsSync).flatMap((d) => walkFiles(d));
+  const inBundle = files.filter((p) => { const t = readFileSync(p, 'utf8').toLowerCase(); return t.includes(ownerEmail) || t.includes(ownerPass.toLowerCase()); });
+  ok(inBundle.length === 0, `the real admin's login is in no built page or script (${files.length} files scanned${inBundle.length ? '; found in ' + inBundle.join(', ') : ''})`);
+
+  // demo applications: tagged, listed with isDemo, deleted after 24 h (which frees the address); real ones stay
+  const run = Math.random().toString(36).slice(2, 7);
+  const app = (slug: string, demo?: boolean) => call('POST', '/public/tenant-requests', { restaurantName: 'Demo ' + slug, ownerName: 'Sam Demo', phone: '9876500000', email: `d-${slug}@smoke.example`, city: 'Pune', wantedSlug: slug, message: '', ...(demo ? { demo: true } : {}) }, undefined, PRODUCT, { 'x-real-ip': '10.42.0.' + Math.floor(Math.random() * 250) });
+  const dSlug = `demo-cafe-${run}`, rSlug = `real-${run}`;
+  ok((await app(dSlug, true)).status === 201 && (await app(rSlug)).status === 201, 'apply: a demo application and a real one are accepted');
+  const [dRow] = await sql`select id, is_demo from tenant_requests where wanted_slug = ${dSlug}`, [rRow] = await sql`select id, is_demo from tenant_requests where wanted_slug = ${rSlug}`;
+  ok(dRow.is_demo === true && rRow.is_demo === false, 'the demo application is tagged is_demo, the real one is not');
+  ok((await P('GET', '/requests', undefined, owner)).requests.find((r: any) => r.id === dRow.id)?.isDemo === true, 'the panel lists it with isDemo (Demo badge, Hide demo filter)');
+  await sql`update tenant_requests set created_at = now() - interval '25 hours' where id in (${dRow.id}, ${rRow.id})`;
+  const gone = await purgeDemoRequests();
+  const left = await sql`select wanted_slug from tenant_requests where id in (${dRow.id}, ${rRow.id})`;
+  ok(gone >= 1 && left.length === 1 && left[0].wanted_slug === rSlug, 'demo applications older than 24 h are deleted; real ones stay');
+  ok((await call('GET', `/public/slug-available?slug=${dSlug}`, undefined, undefined, PRODUCT, ip)).available === true, "the deleted demo application's address is free again");
+
+  // ---- demo mode OFF: a second API with DEMO_SLUGS empty, same database ----
+  const offPort = Number(process.env.OFF_API_PORT ?? 4199), OFF = `http://localhost:${offPort}/api`;
+  const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], { cwd: apiDir, env: { ...process.env, PORT: String(offPort), DEMO_SLUGS: '' }, stdio: 'ignore' });
+  try {
+    let up = false; for (let i = 0; i < 60 && !up; i++) { await sleep(500); up = await callTo(OFF, 'GET', '/health').then((r) => r.ok === true, () => false); }
+    ok(up, `demo-off API started on :${offPort}`);
+    const off = (method: string, path: string, body?: unknown, token?: string, host = DEMO) => callTo(OFF, method, path, body, token, host, ip);
+    const tns = await Promise.all(['demo', 'xyz', 'testcafe'].map((x) => off('GET', '/tenant', undefined, undefined, x + SUFFIX)));
+    ok(tns.every((t) => t.demo === false), 'demo off: /api/tenant says demo: false for every restaurant (so no fill buttons anywhere)');
+    const pm = await off('GET', '/public/demo-mode', undefined, undefined, PRODUCT);
+    ok(pm.on === false && pm.restaurants.length === 0 && pm.panel === null, 'demo off: /api/public/demo-mode is { on: false, restaurants: [], panel: null }');
+    const pp = await off('GET', '/platform/demo-mode', undefined, undefined, PLATFORM);
+    ok(pp.on === false && pp.viewer === null, 'demo off: /api/platform/demo-mode is { on: false, viewer: null } (no account offered on the sign-in page)');
+    ok((await off('POST', '/platform/login', { email: vEmail, password: vPass }, undefined, PLATFORM)).status === 403 && (await off('GET', '/platform/me', undefined, viewer, PLATFORM)).status === 401, 'demo off: the viewer cannot sign in and its token stops working');
+    ok((await off('GET', '/platform/me', undefined, owner, PLATFORM)).role === 'owner', 'demo off: the real admin is unaffected');
+    const oSlug = `off-${run}`;
+    await off('POST', '/public/tenant-requests', { restaurantName: 'Off ' + run, ownerName: 'Sam Off', phone: '9876500001', email: `o-${run}@smoke.example`, city: 'Pune', wantedSlug: oSlug, message: '', demo: true }, undefined, PRODUCT);
+    ok((await sql`select is_demo from tenant_requests where wanted_slug = ${oSlug}`)[0]?.is_demo === false, 'demo off: an application that says demo: true is NOT tagged (so it is never deleted)');
+  } finally { child.kill(); }
+}
+
+// the demo viewer (from PLATFORM_DEMO_*) before anything asks for demo mode: the API caches that check for 30 s
+if (process.env.PLATFORM_DEMO_EMAIL) console.log('  ' + await upsertDemoViewer());
 await phase2();
 await phase4();
+await phaseDemo();
 await sql.end();
 
 console.log(`\n${failures ? failures + ' check(s) failed' : 'All checks passed'}`);

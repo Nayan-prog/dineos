@@ -1,4 +1,4 @@
-import { usePublicDemos } from '@dineos/core';
+import { usePublicDemoMode } from '@dineos/core';
 import { A } from './main';
 
 const FEATURES: [string, string, string][] = [
@@ -23,29 +23,41 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 
 const THEME_LABEL: Record<string, string> = { base: 'Base theme', modern: 'Modern theme', classic: 'Classic theme' };
 
-/** "Try the live demo": only when the server lists demo restaurants (DEMO_SLUGS); otherwise nothing is shown */
+/** "Try the live demo": only while the server's demo mode is on (DEMO_SLUGS); otherwise nothing is shown */
 function LiveDemo() {
-  const demos = usePublicDemos().data ?? [];
-  if (!demos.length) return null;
+  const demo = usePublicDemoMode().data;
+  if (!demo?.on || (!demo.restaurants.length && !demo.panel)) return null;
   const link = 'text-accent font-semibold text-[14px] whitespace-nowrap';
+  const card = 'rounded-brand-16 border border-edge p-5 flex flex-col gap-3 stagger';
   return (
     <section className="max-w-[1080px] mx-auto px-8 py-12 phone:px-5">
       <h2 className="font-brand font-bold text-[26px] m-0">Try the live demo</h2>
-      <p className="text-muted mt-2 mb-6">Real restaurants with sample menus, tables and orders. The sign-in pages have a “Fill as demo” link for every role, and guests at a table use the code shown on screen.</p>
-      <div className="flex flex-col">
-        {demos.map((d) => (
-          <div key={d.slug} className="flex items-baseline gap-5 py-5 border-b border-b-line2 stagger last:border-b-0 phone:flex-col phone:gap-2">
-            <div className="flex-1 min-w-0">
+      <p className="text-muted mt-2 mb-6">Real restaurants with sample menus, tables and orders. Every form has a “Fill with demo data” link, so you only press the button.</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+        {demo.restaurants.map((d) => (
+          <div key={d.slug} className={card}>
+            <div>
               <a href={d.url} className="font-semibold text-[17px] text-fg">{d.name}</a>
               <div className="text-dim text-[13px] mt-0.5">{[d.city, THEME_LABEL[d.theme] ?? d.theme].filter(Boolean).join(' · ')}</div>
             </div>
-            <div className="flex gap-5 flex-wrap">
+            <div className="flex flex-col gap-1.5">
               <a className={link} href={d.url}>Website</a>
-              <a className={link} href={d.url + '/admin/login'}>Owner sign-in</a>
-              <a className={link} href={d.url + '/staff'}>Waiter / chef</a>
+              <a className={link} href={d.url + '/admin/login'}>Owner, manager or admin sign-in</a>
+              <a className={link} href={d.url + '/staff'}>Waiter or chef sign-in</a>
+              {d.guestUrl && <a className={link} href={d.guestUrl}>Order as a guest at a table</a>}
             </div>
           </div>
         ))}
+        {demo.panel && (
+          <div className={card}>
+            <div>
+              <a href={demo.panel.url} className="font-semibold text-[17px] text-fg">Platform panel</a>
+              <div className="text-dim text-[13px] mt-0.5">Our side · read-only demo account</div>
+            </div>
+            <div className="text-muted text-[13.5px]">Applications, restaurants, plans and the audit log, as the DineOS team sees them.</div>
+            <a className={link} href={demo.panel.url + '/login'}>Open the panel</a>
+          </div>
+        )}
       </div>
     </section>
   );

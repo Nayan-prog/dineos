@@ -24,7 +24,7 @@ import type { Tenant as TenantInfo } from '@dineos/shared';
 import { platform } from './routes/platform.js';
 import { otpStartupWarnings } from './lib/otp.js';
 import { checkSecrets } from './lib/secrets.js';
-import { isDemoSlug } from './lib/demo.js';
+import { isDemoSlug, purgeDemoRequests } from './lib/demo.js';
 
 export const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -100,3 +100,7 @@ injectWebSocket(server);
 
 // alerts nobody took move on: table's waiter → area → manager
 setInterval(() => { escalate().catch((e) => console.error('escalate', e)); }, 5000);
+
+// demo applications (sent with "Fill with demo data") are deleted after 24 h, which frees their addresses: once at start, then hourly
+const purge = () => { purgeDemoRequests().catch((e) => console.error('purge demo requests', e)); };
+purge(); setInterval(purge, 60 * 60 * 1000);

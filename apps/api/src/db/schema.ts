@@ -61,6 +61,8 @@ export const platformAdmins = pgTable('platform_admins', {
   name: text('name').notNull(),
   email: text('email').notNull(),
   passwordHash: text('password_hash').notNull(),
+  /** owner: our team, can change everything. viewer: the public demo account (PLATFORM_DEMO_EMAIL), read-only, only while demo mode is on */
+  role: text('role').$type<'owner' | 'viewer'>().notNull().default('owner'),
   active: boolean('active').notNull().default(true),
   createdAt: created(),
 }, (t) => [uniqueIndex('platform_admins_email').on(t.email)]);
@@ -79,6 +81,8 @@ export const tenantRequests = pgTable('tenant_requests', {
   plan: text('plan'),
   followUpAt: timestamp('follow_up_at', { withTimezone: true }),
   restaurantId: integer('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
+  /** sent with "Fill with demo data" while demo mode was on: shown with a Demo badge, deleted after 24 h */
+  isDemo: boolean('is_demo').notNull().default(false),
   createdAt: created(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('tenant_requests_status').on(t.status)]);

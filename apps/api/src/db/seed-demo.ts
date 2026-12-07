@@ -10,6 +10,7 @@ import { eq } from 'drizzle-orm';
 import { PLANS, SPICE, type Branding, type LandingContent } from '@dineos/shared';
 import { db, sql, DATABASE_URL, schema as s } from './client.js';
 
+import { upsertDemoViewer } from './demo-viewer.js';
 const REMOTE = process.argv.includes('--remote');
 const stop = async (msg: string): Promise<never> => { console.error(msg + ' Nothing was changed.'); await sql.end(); process.exit(1); };
 const host = new URL(DATABASE_URL).hostname;
@@ -326,6 +327,10 @@ if (adminEmail && adminPass) {
   log.push(`Platform admin ${adminEmail}${REMOTE ? "" : ` / ${adminPass}`} · 5 sample requests`);
 } else {
   log.push('Platform admin NOT created: set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD in .env');
+}
+// the panel's public read-only demo account, when PLATFORM_DEMO_EMAIL / PLATFORM_DEMO_PASSWORD are set (pnpm platform:demo-viewer does the same later)
+if (process.env.PLATFORM_DEMO_EMAIL) {
+  try { log.push(await upsertDemoViewer()); } catch (e) { log.push('Demo viewer NOT created: ' + (e as Error).message); }
 }
 
 console.log('Demo data ready:\n  ' + log.join('\n  '));

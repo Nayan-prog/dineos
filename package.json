@@ -13,6 +13,7 @@
     "demo:reset": "pnpm --filter @dineos/api demo:reset",
     "demo:seed-prod": "pnpm --filter @dineos/api demo:seed-prod",
     "platform:admin": "pnpm --filter @dineos/api platform:admin",
+    "platform:demo-viewer": "pnpm --filter @dineos/api platform:demo-viewer",
     "lint": "eslint apps/web/src packages/core/src",
     "test:stale": "node scripts/stale-data.mjs",
     "ui:manifest": "node scripts/ui-manifest.mjs",

@@ -11,6 +11,7 @@
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "db:tenants": "tsx --env-file-if-exists=../../.env src/db/migrate-tenants.ts",
     "platform:admin": "tsx --env-file-if-exists=../../.env src/db/platform-admin.ts",
+    "platform:demo-viewer": "tsx --env-file-if-exists=../../.env src/db/platform-demo-viewer.ts",
     "db:reset": "tsx --env-file-if-exists=../../.env src/db/reset.ts && drizzle-kit push --force && tsx --env-file-if-exists=../../.env src/db/seed.ts",
     "demo:reset": "tsx --env-file-if-exists=../../.env src/db/demo-create-db.ts && tsx --env-file-if-exists=../../.env src/db/reset.ts && drizzle-kit push --force && tsx --env-file-if-exists=../../.env src/db/seed-demo.ts",
     "demo:seed-prod": "tsx --env-file-if-exists=../../.env src/db/seed-demo.ts --remote",

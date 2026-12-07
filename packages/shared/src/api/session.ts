@@ -26,5 +26,9 @@ export type Tenant = {
   /** a public demo restaurant (its address is in the server's DEMO_SLUGS): sign-in screens offer the demo logins */
   demo: boolean;
 };
-/** GET /api/public/demos: the public demo restaurants, for the product site's "Try the live demo" */
-export type DemoRestaurant = { slug: string; name: string; theme: Theme; city: string; url: string };
+/** One public demo restaurant, for the product site's "Try the live demo" */
+export type DemoRestaurant = { slug: string; name: string; theme: Theme; city: string; url: string; /** a free table's QR link, or null */ guestUrl: string | null };
+/** GET /api/public/demo-mode (product address). Off: { on: false, restaurants: [], panel: null } */
+export type DemoMode = { on: boolean; restaurants: DemoRestaurant[]; /** the platform panel, when a demo viewer account is set up */ panel: { url: string } | null };
+/** GET /api/platform/demo-mode (platform address, no sign-in). viewer: the public read-only account, only while demo mode is on */
+export type PlatformDemoMode = { on: boolean; viewer: { email: string; password: string } | null };
