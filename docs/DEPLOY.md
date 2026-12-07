@@ -82,6 +82,8 @@ DINEOS_SERVER_IP=
 chmod 600 /home/ubuntu/dineos/.env
 ```
 
+With `NODE_ENV=production` the API refuses to start if `JWT_SECRET` or `PLATFORM_JWT_SECRET` is missing, shorter than 32 characters or a built-in / example value; the error names the variable.
+
 Do **not** set `DEV_OTP` or `DEV_DEFAULT_SLUG` on the server (`DEV_OTP` is ignored when `NODE_ENV=production` anyway).
 
 ## 5. Database (empty) and demo data
