@@ -1,5 +1,9 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import type { DemoRestaurant } from '@dineos/shared';
 import { useCore } from './provider';
+import { qk } from './keys';
+
+export type { DemoRestaurant };
 
 export type SlugCheck = { available: boolean; reason: string | null; url?: string };
 
@@ -11,4 +15,10 @@ export function usePublicSite() {
     apply: useMutation({ mutationFn: (body: Record<string, unknown>) => api<{ ok: true }>('/public/tenant-requests', { body, token: null }) }),
     find: useMutation({ mutationFn: (code: string) => api<{ url: string }>(`/public/find?slug=${encodeURIComponent(code.trim().toLowerCase())}`, { token: null }) }),
   };
+}
+
+/** The product site's "Try the live demo": the restaurants the server lists in DEMO_SLUGS (an empty list when there are none) */
+export function usePublicDemos() {
+  const { api } = useCore();
+  return useQuery({ queryKey: qk.publicDemos(), queryFn: () => api<DemoRestaurant[]>('/public/demos', { token: null }), staleTime: 5 * 60_000, retry: false });
 }

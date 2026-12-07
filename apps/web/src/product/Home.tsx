@@ -1,3 +1,4 @@
+import { usePublicDemos } from '@dineos/core';
 import { A } from './main';
 
 const FEATURES: [string, string, string][] = [
@@ -17,6 +18,36 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
       <div className="flex items-center gap-1.5 mb-4"><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><i className="w-2.5 h-2.5 rounded-full bg-chip2" /><span className="ml-2 text-dim text-[12.5px]">{title}</span></div>
       {children}
     </div>
+  );
+}
+
+const THEME_LABEL: Record<string, string> = { base: 'Base theme', modern: 'Modern theme', classic: 'Classic theme' };
+
+/** "Try the live demo": only when the server lists demo restaurants (DEMO_SLUGS); otherwise nothing is shown */
+function LiveDemo() {
+  const demos = usePublicDemos().data ?? [];
+  if (!demos.length) return null;
+  const link = 'text-accent font-semibold text-[14px] whitespace-nowrap';
+  return (
+    <section className="max-w-[1080px] mx-auto px-8 py-12 phone:px-5">
+      <h2 className="font-brand font-bold text-[26px] m-0">Try the live demo</h2>
+      <p className="text-muted mt-2 mb-6">Real restaurants with sample menus, tables and orders. The sign-in pages have a “Fill as demo” link for every role, and guests at a table use the code shown on screen.</p>
+      <div className="flex flex-col">
+        {demos.map((d) => (
+          <div key={d.slug} className="flex items-baseline gap-5 py-5 border-b border-b-line2 stagger last:border-b-0 phone:flex-col phone:gap-2">
+            <div className="flex-1 min-w-0">
+              <a href={d.url} className="font-semibold text-[17px] text-fg">{d.name}</a>
+              <div className="text-dim text-[13px] mt-0.5">{[d.city, THEME_LABEL[d.theme] ?? d.theme].filter(Boolean).join(' · ')}</div>
+            </div>
+            <div className="flex gap-5 flex-wrap">
+              <a className={link} href={d.url}>Website</a>
+              <a className={link} href={d.url + '/admin/login'}>Owner sign-in</a>
+              <a className={link} href={d.url + '/staff'}>Waiter / chef</a>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -44,6 +75,8 @@ export function Home() {
           ))}
         </div>
       </section>
+
+      <LiveDemo />
 
       <section className="max-w-[1080px] mx-auto px-8 py-12 phone:px-5">
         <h2 className="font-brand font-bold text-[26px] m-0 mb-6">See it work</h2>

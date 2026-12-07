@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { DEMO_MODE, demoLogin } from '../../../../demo';
+import type { DemoLogin } from '../../../../demo';
 import { Icon } from '../../../../ui';
 
 /** Phone sign-in screens (apps/mobile welcome, login-email, login-pin, signup; designs MW-Welcome, MW-Login*, MW-Signup-1..6). Data calls come in as props from Auth.tsx. */
@@ -42,29 +42,29 @@ export function MWelcome({ onRole, onStaff }: { onRole: (r: Role) => void; onSta
 }
 
 /** Owner / Manager / Admin: email + password. */
-export function MEmail({ role, onBack, onStaff, submit }: { role: Role; onBack: () => void; onStaff: () => void; submit: (email: string, password: string) => Result }) {
+export function MEmail({ role, demoLogin, onBack, onStaff, submit }: { role: Role; demoLogin?: DemoLogin | null; onBack: () => void; onStaff: () => void; submit: (email: string, password: string) => Result }) {
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [show, setShow] = useState(false);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
-  const [demo, demoPw] = demoLogin('email', role);
+  const [demo, demoPw] = demoLogin ? demoLogin('email', role) : ['', ''];
   const go = async () => { if (busy || !email || !pw) return; setErr(''); setBusy(true); const e = await submit(email.trim(), pw); if (e) setErr(e); setBusy(false); };
   return (
     <Page left={<Back onClick={onBack} />} title={`${role[0].toUpperCase() + role.slice(1)} sign in`} sub="Use the email you registered Spice Garden with."
       footer={<form onSubmit={(e) => { e.preventDefault(); go(); }}><Err text={err} /><Pill label={busy ? 'Signing in…' : 'Sign in'} disabled={busy || !email || !pw} onClick={go} /><div className="mt-7 text-center text-[14px] text-[#b3b3b3] [&_button]:border-0 [&_button]:bg-transparent [&_button]:p-0 [&_button]:text-[#f5f5f5] [&_button]:font-bold [&_button]:text-[14px] [&_button]:min-h-11 [&_button]:min-w-11">Working a shift? <button type="button" onClick={onStaff}>Sign in as staff</button></div></form>}>
       <label className="flex items-center gap-2.5 mt-8 border-b border-b-[#232327] py-1 px-0 [&_span]:text-[#b3b3b3] [&_span]:text-[15px] [&_input]:flex-1 [&_input]:min-w-0 [&_input]:p-0 [&_input]:border-0 [&_input]:bg-transparent [&_input]:text-[#f5f5f5] [&_input]:text-[20px] [&_input]:[outline:0] [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-[#b3b3b3] [&_button]:font-semibold [&_button]:text-[14px] [&_button]:h-9 [&_input]:min-h-11"><span className="sr absolute w-0.25 h-0.25 overflow-hidden [clip:rect(0_0_0_0)]">Email</span><input type="email" autoComplete="email" placeholder="Email" value={email} onChange={(e) => { setEmail(e.target.value); setErr(''); }} /></label>
       <label className="flex items-center gap-2.5 border-b border-b-[#232327] py-1 px-0 mt-3 [&_span]:text-[#b3b3b3] [&_span]:text-[15px] [&_input]:flex-1 [&_input]:min-w-0 [&_input]:p-0 [&_input]:border-0 [&_input]:bg-transparent [&_input]:text-[#f5f5f5] [&_input]:text-[20px] [&_input]:[outline:0] [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-[#b3b3b3] [&_button]:font-semibold [&_button]:text-[14px] [&_button]:h-9 [&_input]:min-h-11"><span className="sr absolute w-0.25 h-0.25 overflow-hidden [clip:rect(0_0_0_0)]">Password</span><input type={show ? 'text' : 'password'} autoComplete="current-password" placeholder="Password" value={pw} style={{ letterSpacing: show ? 0 : 3 }} onChange={(e) => { setPw(e.target.value); setErr(''); }} onKeyDown={(e) => e.key === 'Enter' && go()} /><button type="button" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button></label>
-      {DEMO_MODE && <button className="mt-5 text-[13px] text-dim text-left border-0 bg-transparent p-0 min-h-11" onClick={() => { setEmail(demo); setPw(demoPw); }}><div>Demo: {demo} · {demoPw}</div><div className="text-[12px] mt-0.5">Tap to fill</div></button>}
+      {demoLogin && <button className="mt-5 text-[13px] text-dim text-left border-0 bg-transparent p-0 min-h-11" onClick={() => { setEmail(demo); setPw(demoPw); }}><div>Demo: {demo} · {demoPw}</div><div className="text-[12px] mt-0.5">Tap to fill</div></button>}
     </Page>
   );
 }
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
-const DEMO: [string, string, string, string][] = [['Waiter', 'demo waiter', ...demoLogin('pin', 'waiter')], ['Chef', 'demo chef', ...demoLogin('pin', 'chef')]];
 
 /** Staff: phone number + PIN keypad (4 dots, up to 6 digits). */
-export function MPin({ onBack, onManager, submit }: { onBack: () => void; onManager: () => void; submit: (phone: string, pin: string) => Result }) {
+export function MPin({ demoLogin, onBack, onManager, submit }: { demoLogin?: DemoLogin | null; onBack: () => void; onManager: () => void; submit: (phone: string, pin: string) => Result }) {
   const [phone, setPhone] = useState(''); const [pin, setPin] = useState('');
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const ready = pin.length >= 4 && phone.trim().length >= 6;
+  const DEMO: [string, string, string, string][] = demoLogin ? [['Waiter', 'demo waiter', ...demoLogin('pin', 'waiter')], ['Chef', 'demo chef', ...demoLogin('pin', 'chef')]] : [];
   const press = (k: string) => { if (!k) return; setErr(''); setPin(k === '⌫' ? pin.slice(0, -1) : pin.length < 6 ? pin + k : pin); };
   const go = async () => { if (!ready || busy) return; setErr(''); setBusy(true); const e = await submit(phone.trim(), pin); if (e) { setErr(e); setPin(''); } setBusy(false); };
   return (
@@ -76,7 +76,7 @@ export function MPin({ onBack, onManager, submit }: { onBack: () => void; onMana
         <div className="flex gap-3.5 [&_span]:w-3.5 [&_span]:h-3.5 [&_span]:rounded-[7px] [&_span]:shadow-[inset_0_0_0_1.5px_#3a3a40] [&_span]:[transition:background-color_var(--t-fast)_var(--ease)] [&_span.f]:bg-[#f5f5f5] [&_span.f]:shadow-[inset_0_0_0_1.5px_#f5f5f5]" aria-label={`${pin.length} digits entered`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <span key={i} className={(i < pin.length) ? "f" : ""} />)}</div>
       </div>
       <div className="mt-4 flex flex-col gap-2">
-        {DEMO_MODE && DEMO.map(([r, who, ph, pn]) => <button key={r} className="text-[13px] text-dim text-left border-0 bg-transparent p-0 min-h-11 mt-0" onClick={() => { setPhone(ph); setPin(pn); setErr(''); }}>Demo {r.toLowerCase()}: {ph} · PIN {pn} <span className="text-[12px]">({who}) · tap to fill</span></button>)}
+        {DEMO.map(([r, who, ph, pn]) => <button key={r} className="text-[13px] text-dim text-left border-0 bg-transparent p-0 min-h-11 mt-0" onClick={() => { setPhone(ph); setPin(pn); setErr(''); }}>Demo {r.toLowerCase()}: {ph} · PIN {pn} <span className="text-[12px]">({who}) · tap to fill</span></button>)}
       </div>
       <div className="mt-auto pt-4 grid grid-cols-[repeat(3,_1fr)] gap-2 [&_button]:h-14 [&_button]:border-0 [&_button]:rounded-brand-16 [&_button]:bg-[#111113] [&_button]:text-[#f5f5f5] [&_button]:text-[22px] [&_button]:font-semibold [&_button]:[transition:transform_var(--t-fast)_var(--ease)] [&_button:active]:[transform:scale(.96)] [&_button.blank]:bg-transparent [&_button.blank]:pointer-events-none">
         {KEYS.map((k, i) => <button key={i} type="button" className={(k) ? "" : "blank"} aria-label={k === '⌫' ? 'Delete' : k || undefined} aria-hidden={k ? undefined : true} tabIndex={k ? 0 : -1} onClick={() => press(k)}>{k}</button>)}

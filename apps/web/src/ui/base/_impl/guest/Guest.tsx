@@ -4,7 +4,7 @@ import { ITEM_LABEL, rupees, SPICE, type GuestSession, type ItemStatus } from '@
 import { useGuestActions, useGuestAuth, useGuestSession, useGuestStart, useGuestTable, useGuestVerify, useLive } from '@dineos/core';
 import { Screen, type GuestCartLine } from '../../../../screens';
 import { ErrorText, Icon, Loading, Modal, Stepper, STATUS_COLOR, useToast, StatusDot } from '../../../../ui';
-import { DemoFill, demoPerson, demoPhone } from '../../../../demo';
+import { DemoButton, DemoFill, demoPerson, demoPhone, useIsDemoRestaurant } from '../../../../demo';
 
 const ORDER = ['signin', 'verify', 'name', 'guests', 'menu', 'review', 'track', 'bill', 'thanks'];
 type Step = 'signin' | 'verify' | 'name' | 'guests' | 'menu' | 'review' | 'track' | 'bill' | 'thanks';
@@ -75,6 +75,7 @@ export default function GuestFlow() {
 
 export function GuestSignInView({ qr, restaurant, table, step, phone, devCode, onSent, onVerified, onBack }: any) {
   const start = useGuestStart(qr); const check = useGuestVerify(qr);
+  const demoCode = useIsDemoRestaurant() ? devCode as string | undefined : undefined; // the fixed code (DEMO_OTP), hinted on demo restaurants only
   const [p, setP] = useState(phone); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const [code, setCode] = useState(['', '', '', '', '', '']); const refs = useRef<(HTMLInputElement | null)[]>([]);
   const send = async () => { setErr(''); setBusy(true); try { const r = await start.mutateAsync(p); onSent(p.replace(/\s/g, ''), r.devCode); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
@@ -94,13 +95,14 @@ export function GuestSignInView({ qr, restaurant, table, step, phone, devCode, o
     <Screen name="GuestLayout">
       <div className="flex items-center gap-2.5 min-h-12"><button className="w-11 h-11 flex items-center justify-center border-0 bg-transparent relative rounded-[22px] [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_.badge]:absolute [&_.badge]:top-2.75 [&_.badge]:right-3 [&_.badge]:w-2 [&_.badge]:h-2 [&_.badge]:rounded-[4px] [&_.badge]:bg-brand active:[transform:scale(.98)] -ml-3" onClick={onBack} aria-label="Back"><Icon name="back" size={22} /></button></div>
       <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px]">Enter the code</h1>
-      <div className="text-muted">Sent to {phone}{devCode ? ` · demo code ${devCode}` : ''}</div>
+      <div className="text-muted">Sent to {phone}</div>
+      {demoCode && <div className="text-muted text-[13.5px]">Demo restaurant: use code <b className="text-fg">{demoCode}</b></div>}
       <div className="flex gap-2 [&_input]:w-full [&_input]:h-14 [&_input]:text-center [&_input]:text-[22px] [&_input]:font-bold [&_input]:rounded-brand-12 [&_input]:border [&_input]:border-edge [&_input]:bg-chip [&_input]:[outline:0]">{code.map((d, i) => <input key={i} ref={(el) => { refs.current[i] = el; }} inputMode="numeric" maxLength={1} value={d} autoFocus={i === 0} aria-label={`Digit ${i + 1}`}
         onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(-1); const n = [...code]; n[i] = v; setCode(n); if (v && i < 5) refs.current[i + 1]?.focus(); if (n.every(Boolean)) verify(n.join('')); }}
         onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i] && i) refs.current[i - 1]?.focus(); }}
         onPaste={(e) => { const t = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); if (t.length === 6) { setCode(t.split('')); verify(t); } }} />)}</div>
       {err && <div className="text-red text-[13.5px]">{err}</div>}
-      {devCode && <DemoFill label={`Fill the demo code (${devCode})`} onFill={() => { setCode(devCode.split('').slice(0, 6)); verify(devCode); }} />}
+      {demoCode && <DemoButton label={`Fill the demo code (${demoCode})`} onFill={() => { setCode(demoCode.split('').slice(0, 6)); verify(demoCode); }} />}
       {busy && <div className="text-dim">Checking…</div>}
     </Screen>
   );

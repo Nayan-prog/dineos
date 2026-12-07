@@ -1,33 +1,44 @@
+import { useTenant } from '@dineos/core';
+
 /**
- * "Fill with demo data": a small link under a form that fills it with sample values, for trying the product out.
- * Development only: in a production build `import.meta.env.DEV` is false and these links are not in the page at all.
+ * Two kinds of demo helpers:
+ * - Sign-in helpers ("Fill as demo owner / waiter / chef", the guest's demo code): shown on a restaurant the server marks as a demo
+ *   (`tenant.demo`, from DEMO_SLUGS), in development and in production alike. Real restaurants never see them.
+ * - "Fill with demo data" on every other form (Apply, Add dish, Add staff, ...): development only; in a production build
+ *   `import.meta.env.DEV` is false and these links are not in the page at all.
  */
 export const DEMO_MODE = import.meta.env.DEV;
 
-/** The restaurant slug from the address (demo-dineos.localhost -> demo; plain localhost -> demo) */
-export const demoSlug = () => (location.hostname.split('-dineos')[0].split('.')[0] || 'demo').replace(/^localhost$/, 'demo');
-
-/** Sign-ins created by `pnpm demo:reset` (docs/LOCAL-DEMO.md) */
-const LOGINS: Record<string, { domain: string; password: string; waiter: string; chef: string }> = !DEMO_MODE ? {} : {
+/** The public demo sign-ins made by `pnpm demo:reset` and `pnpm demo:seed-prod` (docs/LOCAL-DEMO.md), by restaurant address */
+const LOGINS: Record<string, { domain: string; password: string; waiter: string; chef: string }> = {
   demo: { domain: 'spiceroute.in', password: 'demo12345', waiter: '9811100001', chef: '9812200001' },
   xyz: { domain: 'urbantadka.in', password: 'xyz12345', waiter: '9821100001', chef: '9822200001' },
   testcafe: { domain: 'brewandbite.in', password: 'cafe12345', waiter: '9833100001', chef: '9833200001' },
 };
-export function demoLogin(kind: 'email' | 'pin', role: string): [string, string] {
-  const l = LOGINS[demoSlug()] ?? LOGINS.demo;
-  if (!l) return ['', ''];
-  if (kind === 'pin') return role.toLowerCase() === 'chef' ? [l.chef, '2222'] : [l.waiter, '1111'];
-  return [`${role.toLowerCase()}@${l.domain}`, l.password];
+export type DemoLogin = (kind: 'email' | 'pin', role: string) => [string, string];
+/** This restaurant's demo sign-ins, or null when it is not a demo restaurant (or has no known demo logins) */
+export function useDemoLogin(): DemoLogin | null {
+  const t = useTenant().data;
+  const l = t?.demo ? LOGINS[t.slug] : undefined;
+  if (!l) return null;
+  return (kind, role) => (kind === 'pin' ? (role.toLowerCase() === 'chef' ? [l.chef, '2222'] : [l.waiter, '1111']) : [`${role.toLowerCase()}@${l.domain}`, l.password]);
 }
+/** Is the restaurant behind this address a public demo (server's DEMO_SLUGS)? */
+export const useIsDemoRestaurant = () => !!useTenant().data?.demo;
 
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 const n = (digits: number) => Array.from({ length: digits }, () => Math.floor(Math.random() * 10)).join('');
 export const demoPhone = () => pick(['98', '97', '99', '96']) + n(8);
 export const demoPerson = () => pick(['Aarav Shah', 'Meera Nair', 'Rohan Kulkarni', 'Isha Menon', 'Kabir Singh', 'Anaya Rao']);
 
+/** The small blue fill link. Shown as is: callers decide when (sign-in helpers: demo restaurants only). */
+export function DemoButton({ onFill, label }: { onFill: () => void; label: string }) {
+  return <button type="button" onClick={onFill} className="self-start border-0 bg-transparent p-0 text-accent text-[13px] font-semibold">{label}</button>;
+}
+/** "Fill with demo data" on an entry form: development builds only */
 export function DemoFill({ onFill, label = 'Fill with demo data' }: { onFill: () => void; label?: string }) {
   if (!DEMO_MODE) return null;
-  return <button type="button" onClick={onFill} className="self-start border-0 bg-transparent p-0 text-accent text-[13px] font-semibold">{label}</button>;
+  return <DemoButton onFill={onFill} label={label} />;
 }
 
 // ---------- sample entries for the manager forms ----------

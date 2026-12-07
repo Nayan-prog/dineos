@@ -24,6 +24,7 @@ import type { Tenant as TenantInfo } from '@dineos/shared';
 import { platform } from './routes/platform.js';
 import { otpStartupWarnings } from './lib/otp.js';
 import { checkSecrets } from './lib/secrets.js';
+import { isDemoSlug } from './lib/demo.js';
 
 export const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -45,7 +46,7 @@ app.get('/uploads/:rid/:file', async (c) => {
   return new Response(new Uint8Array(f.bytes), { headers: { 'content-type': f.type, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
 });
 // who am I talking to: the restaurant behind this address (restaurant hosts only; the product and platform hosts have no restaurant, so they get 404)
-app.get('/api/tenant', (c) => { const t = c.get('tenant'); return reply<TenantInfo>(c, { name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding, theme: t.theme, landing: t.landing, city: t.city, address: t.address }); });
+app.get('/api/tenant', (c) => { const t = c.get('tenant'); return reply<TenantInfo>(c, { name: t.name, slug: t.slug, plan: t.plan, features: t.features, branding: t.branding, theme: t.theme, landing: t.landing, city: t.city, address: t.address, demo: isDemoSlug(t.slug) }); });
 app.route('/api/site', site);
 app.route('/api/public', publicApi);
 app.route('/api/platform', platform);

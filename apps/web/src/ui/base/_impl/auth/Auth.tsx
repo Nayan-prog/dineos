@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useLogin, usePinLogin } from '@dineos/core';
 import { homeFor, Icon, useIsMobile } from '../../../../ui';
-import { DemoFill, demoLogin } from '../../../../demo';
+import { DemoButton, useDemoLogin } from '../../../../demo';
 import { MEmail, MPin, MWelcome, type Role } from './MobileAuth';
 
 function Split({ children }: { children: ReactNode }) {
@@ -30,6 +30,7 @@ export function Login({ kind = 'admin' }: { kind?: 'admin' | 'staff' }) {
   const nav = useNavigate();
   const mobile = useIsMobile();
   const emailLogin = useLogin(); const pinLogin = usePinLogin();
+  const demoLogin = useDemoLogin(); // demo restaurants only
   // one sign-in call for the desktop forms and the phone screens (the hook saves the session)
   const signIn = (kind: 'pin' | 'email', a: string, b: string) => (kind === 'pin' ? pinLogin.mutateAsync({ phone: a, pin: b }) : emailLogin.mutateAsync({ email: a, password: b }));
   const [mode, setMode] = useState<null | 'email' | 'pin'>(kind === 'staff' ? 'pin' : null);
@@ -49,8 +50,8 @@ export function Login({ kind = 'admin' }: { kind?: 'admin' | 'staff' }) {
     const phoneSignIn = async (kind: 'pin' | 'email', a: string, b: string) => {
       try { const r = await signIn(kind, a, b); nav({ to: homeFor(r.staff.role) }); } catch (x) { return (x as Error).message; }
     };
-    if (mode === 'email') return <MEmail role={role.toLowerCase() as Role} onBack={() => setMode(null)} onStaff={toStaff} submit={(e, p) => phoneSignIn('email', e, p)} />;
-    if (mode === 'pin') return <MPin onBack={toAdmin} onManager={toAdmin} submit={(ph, pin) => phoneSignIn('pin', ph, pin)} />;
+    if (mode === 'email') return <MEmail role={role.toLowerCase() as Role} demoLogin={demoLogin} onBack={() => setMode(null)} onStaff={toStaff} submit={(e, p) => phoneSignIn('email', e, p)} />;
+    if (mode === 'pin') return <MPin demoLogin={demoLogin} onBack={toAdmin} onManager={toAdmin} submit={(ph, pin) => phoneSignIn('pin', ph, pin)} />;
     return <MWelcome onRole={(r) => { setRole(r[0].toUpperCase() + r.slice(1)); setMode('email'); }} onStaff={toStaff} />;
   }
   if (!mode) return (
@@ -72,9 +73,9 @@ export function Login({ kind = 'admin' }: { kind?: 'admin' | 'staff' }) {
         {err && <div className="text-red text-[13.5px]">{err}</div>}
         <button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
-      <div className="flex gap-4">{mode === 'pin'
-        ? <><DemoFill label="Fill as demo waiter" onFill={() => { const [p, q] = demoLogin('pin', 'waiter'); setA(p); setB(q); }} /><DemoFill label="Fill as demo chef" onFill={() => { const [p, q] = demoLogin('pin', 'chef'); setA(p); setB(q); }} /></>
-        : <DemoFill label={`Fill as demo ${role.toLowerCase()}`} onFill={() => { const [e, p] = demoLogin('email', role); setA(e); setB(p); }} />}</div>
+      {demoLogin && <div className="flex gap-4">{mode === 'pin'
+        ? <><DemoButton label="Fill as demo waiter" onFill={() => { const [p, q] = demoLogin('pin', 'waiter'); setA(p); setB(q); }} /><DemoButton label="Fill as demo chef" onFill={() => { const [p, q] = demoLogin('pin', 'chef'); setA(p); setB(q); }} /></>
+        : <DemoButton label={`Fill as demo ${role.toLowerCase()}`} onFill={() => { const [e, p] = demoLogin('email', role); setA(e); setB(p); }} />}</div>}
     </Split>
   );
 }

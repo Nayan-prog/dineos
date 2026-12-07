@@ -1,13 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq } from 'drizzle-orm';
-import { applyInput, isSlug } from '@dineos/shared';
+import { and, eq, inArray } from 'drizzle-orm';
+import { applyInput, isSlug, isTheme, type DemoRestaurant } from '@dineos/shared';
 import { db, schema as s } from '../db/client.js';
 import { zValidator } from '../lib/validate.js';
 import { onlyHost, productHost, tenantUrl } from '../lib/hosts.js';
 import { clientIp, limiter } from '../lib/ratelimit.js';
 import { slugState } from '../lib/slugs.js';
 import { fail } from '../lib/service.js';
+import { demoSlugs } from '../lib/demo.js';
 
 /** The DineOS product site's API. Answers only on PRODUCT_HOST (dineos.scaleagee.com); anywhere else it does not exist. */
 export const publicApi = new Hono();
@@ -40,4 +41,15 @@ publicApi.get('/find', zValidator('query', z.object({ slug: z.string().max(60).d
   const [r] = await db.select({ slug: s.restaurants.slug, status: s.restaurants.status }).from(s.restaurants).where(eq(s.restaurants.slug, slug));
   if (!r || r.status === 'deactivated') fail(404, 'No restaurant with that code');
   return c.json({ url: tenantUrl(r.slug) });
+});
+
+/** "Try the live demo": the restaurants named in DEMO_SLUGS that exist and are active, in that order. Empty list when DEMO_SLUGS is unset. */
+publicApi.get('/demos', async (c) => {
+  const slugs = demoSlugs();
+  if (!slugs.length) return c.json<DemoRestaurant[]>([]);
+  const rows = await db.select({ slug: s.restaurants.slug, name: s.restaurants.name, theme: s.restaurants.theme, city: s.restaurants.city }).from(s.restaurants)
+    .where(and(inArray(s.restaurants.slug, slugs), eq(s.restaurants.status, 'active')));
+  const list = rows.sort((a, b) => slugs.indexOf(a.slug) - slugs.indexOf(b.slug))
+    .map((r): DemoRestaurant => ({ slug: r.slug, name: r.name, theme: isTheme(r.theme) ? r.theme : 'base', city: r.city, url: tenantUrl(r.slug) }));
+  return c.json(list);
 });

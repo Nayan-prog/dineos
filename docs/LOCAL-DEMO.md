@@ -13,7 +13,9 @@ Addresses ending in `.localhost` open in Chrome, Edge and Firefox without any se
 
 ## Fill with demo data
 
-While running `pnpm dev`, forms show a small blue "Fill with demo data" link (or "Fill as demo owner / waiter / chef" on sign-in) that fills them with sample values: the Apply form, owner and staff sign-in, guest sign-in (phone, code, name), Add dish, Add staff, Add table, the website settings, and in the platform panel the sign-in, request notes and Add a user. The links are not in production builds. Sign-in links use the demo logins below for the restaurant in the address bar. On a phone-sized screen the sign-in screens keep their own "tap to fill" lines.
+While running `pnpm dev`, forms show a small blue "Fill with demo data" link that fills them with sample values: the Apply form, guest phone and name, Add dish, Add staff, Add table, the website settings, and in the platform panel the sign-in, request notes and Add a user. These links are not in production builds.
+
+The sign-in helpers are different: "Fill as demo owner / waiter / chef" on sign-in (on a phone-sized screen, the "tap to fill" lines) and the guest's "use code 123456" appear on the restaurants listed in `DEMO_SLUGS` in `.env` (here `demo,xyz,testcafe`), in development and on the live demo alike. Other restaurants, such as one you create in the panel, never show them. The product site lists the same restaurants under "Try the live demo".
 
 ## Links
 

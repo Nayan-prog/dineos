@@ -1,5 +1,8 @@
-/** "Fill with demo data" links for trying the panel out. Development only: absent from a production build. */
-export const DEMO_MODE = import.meta.env.DEV;
+/**
+ * "Fill with demo data" links for trying the panel out. Local development only: never in a production build (import.meta.env.PROD),
+ * whatever DEMO_SLUGS says. The demo admin's password below is then an empty string, so it is not in the bundle either.
+ */
+export const DEMO_MODE = !import.meta.env.PROD;
 
 const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 const digits = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join('');
