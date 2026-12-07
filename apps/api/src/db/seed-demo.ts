@@ -1,6 +1,8 @@
 /**
- * Rich local demo data (pnpm demo:reset): three restaurants with a menu, staff, 14 days of history and a live evening, plus the platform admin and sample requests.
- * It only ever runs against a database on this computer (localhost): it refuses any other address.
+ * Demo data: three restaurants with a menu, staff, 14 days of history and a live evening, plus the platform admin and sample requests.
+ *   pnpm demo:reset        local only: wipes the database on this computer and loads this (refuses any other address)
+ *   pnpm demo:seed-prod    any database (the live demo server), with --remote: only into an EMPTY database, needs DEMO_SEED_CONFIRM=yes,
+ *                          never drops anything, and the platform admin must come from PLATFORM_ADMIN_EMAIL / PLATFORM_ADMIN_PASSWORD.
  * The test seed (seed.ts) is separate and unchanged: the smoke / stale / parity scripts depend on it.
  */
 import bcrypt from 'bcryptjs';
@@ -8,19 +10,24 @@ import { eq } from 'drizzle-orm';
 import { PLANS, SPICE, type Branding, type LandingContent } from '@dineos/shared';
 import { db, sql, DATABASE_URL, schema as s } from './client.js';
 
+const REMOTE = process.argv.includes('--remote');
+const stop = async (msg: string): Promise<never> => { console.error(msg + ' Nothing was changed.'); await sql.end(); process.exit(1); };
 const host = new URL(DATABASE_URL).hostname;
-if (!['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)) {
-  console.error(`The demo seed only runs on a local database (this one is on ${host}). Nothing was changed.`);
-  await sql.end();
-  process.exit(1);
+const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
+if (!REMOTE && !local) await stop(`pnpm demo:reset only runs on a local database (this one is on ${host}). For a server use pnpm demo:seed-prod.`);
+if (REMOTE) {
+  if (process.env.DEMO_SEED_CONFIRM !== 'yes') await stop(`This loads the demo restaurants into the database on ${host}. Set DEMO_SEED_CONFIRM=yes to confirm.`);
+  const email = process.env.PLATFORM_ADMIN_EMAIL?.trim(), pass = process.env.PLATFORM_ADMIN_PASSWORD ?? '';
+  if (!email || !pass) await stop('Set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD (there is no default platform admin on a server).');
+  if (pass.length < 12 || pass === 'admin12345') await stop('PLATFORM_ADMIN_PASSWORD must be at least 12 characters and not the local demo password.');
 }
-if ((await db.select({ id: s.restaurants.id }).from(s.restaurants).limit(1)).length) {
-  console.error('This database already has restaurants. Run pnpm demo:reset to wipe and rebuild it.');
-  await sql.end();
-  process.exit(1);
+// an empty database only: nothing here is ever dropped or overwritten
+if ((await db.select({ id: s.restaurants.id }).from(s.restaurants).limit(1)).length) await stop(REMOTE ? 'This database already has restaurants: the demo only goes into an empty database.' : 'This database already has restaurants. Run pnpm demo:reset to wipe and rebuild it.');
+if (REMOTE && ((await db.select({ id: s.platformAdmins.id }).from(s.platformAdmins).limit(1)).length || (await db.select({ id: s.tenantRequests.id }).from(s.tenantRequests).limit(1)).length)) {
+  await stop('This database already has platform admins or requests: the demo only goes into an empty database.');
 }
 
-const hash = (p: string) => bcrypt.hashSync(p, 8);
+const hash = (p: string) => bcrypt.hashSync(p, REMOTE ? 10 : 8);
 const minsAgo = (m: number) => new Date(Date.now() - m * 60000);
 const addMins = (d: Date, m: number) => new Date(d.getTime() + m * 60000);
 const dayAt = (daysAgo: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0); return d; };
@@ -163,7 +170,7 @@ async function build(cfg: Config, index: number) {
     name: cfg.name, city: cfg.city, address: cfg.address, slug: cfg.slug, plan: cfg.plan, theme: cfg.theme, branding: cfg.branding, features: PLANS[cfg.plan], landing: cfg.landing,
   }).returning();
   const rid = r.id;
-  if (cfg.extraDomain) await db.insert(s.tenantDomains).values({ domain: cfg.extraDomain, restaurantId: rid });
+  if (cfg.extraDomain && !REMOTE) await db.insert(s.tenantDomains).values({ domain: cfg.extraDomain, restaurantId: rid });
 
   const areaRows = await db.insert(s.areas).values(cfg.areas.map((a, i) => ({ restaurantId: rid, name: a.name, sort: i + 1 }))).returning();
   const areaId = Object.fromEntries(areaRows.map((a) => [a.name, a.id]));
@@ -316,7 +323,7 @@ if (adminEmail && adminPass) {
     const [row] = await db.insert(s.tenantRequests).values(req).returning();
     await db.insert(s.requestNotes).values(notes.map((text, i) => ({ requestId: row.id, adminId: admin.id, text, createdAt: minsAgo(60 * (24 - i * 5)) })));
   }
-  log.push(`Platform admin ${adminEmail} / ${adminPass} · 5 sample requests`);
+  log.push(`Platform admin ${adminEmail}${REMOTE ? "" : ` / ${adminPass}`} · 5 sample requests`);
 } else {
   log.push('Platform admin NOT created: set PLATFORM_ADMIN_EMAIL and PLATFORM_ADMIN_PASSWORD in .env');
 }

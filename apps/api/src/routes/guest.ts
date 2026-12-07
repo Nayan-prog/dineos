@@ -9,6 +9,7 @@ import { fail, notifyItem, openSessionFor, placeOrder, raiseTask, sessionTotals,
 import { emit, room } from '../lib/live.js';
 import { requireFeature, rid } from '../lib/tenant.js';
 import { reply } from '../lib/util.js';
+import { fixedOtp, newOtp } from '../lib/otp.js';
 
 /** Customer QR flow (mobile web): Sign in → Verify → Name → Guests → Menu → Review → Track → Bill → Thanks */
 export const guest = new Hono();
@@ -36,13 +37,13 @@ guest.get('/table/:qr', async (c) => {
 guest.post('/table/:qr/start', zValidator('json', customerStartInput), async (c) => {
   await tableByToken(c, c.req.param('qr'));
   const { phone } = c.req.valid('json');
-  const code = process.env.DEV_OTP ? '123456' : String(Math.floor(100000 + Math.random() * 900000));
+  const code = newOtp();
   await db.insert(s.otps).values({ restaurantId: rid(c), phone, code, expiresAt: new Date(Date.now() + 5 * 60000) })
     .onConflictDoUpdate({ target: [s.otps.restaurantId, s.otps.phone], set: { code, expiresAt: new Date(Date.now() + 5 * 60000), attempts: 0 } });
   // Plug in an SMS provider (MSG91, Twilio…) here. In development the code is printed.
   console.log(`[otp] ${phone} → ${code}`);
   const [known] = await db.select({ name: s.customers.name }).from(s.customers).where(and(eq(s.customers.restaurantId, rid(c)), eq(s.customers.phone, phone)));
-  return reply<GuestStartResult>(c, { sent: true, knownName: known?.name || null, devCode: process.env.DEV_OTP ? code : undefined });
+  return reply<GuestStartResult>(c, { sent: true, knownName: known?.name || null, devCode: fixedOtp() ? code : undefined });
 });
 
 guest.post('/table/:qr/verify', zValidator('json', customerVerifyInput), async (c) => {

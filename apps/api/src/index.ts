@@ -22,6 +22,7 @@ import { publicApi } from './routes/public.js';
 import { reply } from './lib/util.js';
 import type { Tenant as TenantInfo } from '@dineos/shared';
 import { platform } from './routes/platform.js';
+import { otpStartupWarnings } from './lib/otp.js';
 
 export const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -90,6 +91,7 @@ app.onError((err, c) => {
 app.notFound((c) => c.json({ error: 'Not found' }, 404));
 
 const port = Number(process.env.PORT ?? 4000);
+otpStartupWarnings();
 const server = serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, () => console.log(`DineOS API on http://localhost:${port}`));
 injectWebSocket(server);
 
