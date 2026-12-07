@@ -71,6 +71,8 @@ PLATFORM_ADMIN_PASSWORD=<strong password>
 
 # live demo: every guest sign-in code is 123456 (the API prints a warning at startup). Remove for a real restaurant.
 DEMO_OTP=1
+# live demo: these restaurants show the "Fill as demo" sign-in links and the guest code hint, and are listed on the product site
+DEMO_SLUGS=demo,xyz,testcafe
 
 # optional: automatic Cloudflare DNS for restaurants created in the panel
 CF_ZONE_ID=
@@ -94,7 +96,7 @@ pnpm db:push                                   # creates the tables in the empty
 DEMO_SEED_CONFIRM=yes pnpm demo:seed-prod      # loads Spice Route, Urban Tadka, Brew & Bite and 5 sample requests
 ```
 
-`demo:seed-prod` refuses unless `DEMO_SEED_CONFIRM=yes` is set, refuses if the database already has any restaurant, platform admin or request, and never drops anything. The platform admin comes from `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` (it refuses without them, or with a short password). The restaurant logins are the same as in `docs/LOCAL-DEMO.md` (for example `owner@spiceroute.in` / `demo12345`, waiters PIN 1111, chefs PIN 2222); they are public demo accounts.
+`demo:seed-prod` refuses unless `DEMO_SEED_CONFIRM=yes` is set, refuses if the database already has any restaurant, platform admin or request, and never drops anything. The platform admin comes from `PLATFORM_ADMIN_EMAIL` / `PLATFORM_ADMIN_PASSWORD` (it refuses without them, or with a short password). The restaurant logins are the same as in `docs/LOCAL-DEMO.md` (for example `owner@spiceroute.in` / `demo12345`, waiters PIN 1111, chefs PIN 2222); they are public demo accounts. Because `DEMO_SLUGS=demo,xyz,testcafe` is set, their sign-in pages show "Fill as demo owner / waiter / chef" links, the guest code screen shows "use code 123456", and https://dineos.scaleagee.com lists them under "Try the live demo". Restaurants created later in the panel are not in `DEMO_SLUGS` and never show these helpers. Remove `DEMO_SLUGS` (and restart the API) to switch it all off.
 
 Table QR links are readable, for example https://demo-dineos.scaleagee.com/t/demo-t3.
 
@@ -158,6 +160,7 @@ sudo nginx -t && sudo systemctl reload nginx
 - https://demo-dineos.scaleagee.com/admin/login: `owner@spiceroute.in` / `demo12345` reaches the dashboard. The same login on xyz must fail.
 - Open https://demo-dineos.scaleagee.com/t/demo-t3, sign in with any phone and code 123456, place an order; it appears for chef Ravi (`/staff`, 9812200001, PIN 2222) without a reload (this checks `/ws` through Cloudflare and nginx).
 - Upload a logo in Settings and check it shows (this checks `/home/ubuntu/dineos-uploads` and its permissions).
+- https://dineos.scaleagee.com shows "Try the live demo" with the three restaurants; their /admin/login and /staff pages show the "Fill as demo" links.
 - https://some-unknown-dineos.scaleagee.com answers "not found" (only if a DNS record exists for it).
 
 ## Updating later

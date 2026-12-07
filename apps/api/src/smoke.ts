@@ -3,6 +3,7 @@
  * Run: pnpm --filter @dineos/api test:flow
  * Every request carries a Host header: the API finds the restaurant from it. The server under test needs
  * TENANT_SUFFIX=-dineos.localhost and a short TENANT_CACHE_MS (e.g. 300) so status / feature changes show up quickly.
+ * Demo restaurants: give the API and this script the same DEMO_SLUGS (e.g. DEMO_SLUGS=demo,testcafe); both read ../../.env.
  */
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -16,6 +17,7 @@ const API = process.env.API_URL ?? 'http://localhost:4000/api';
 const SUFFIX = process.env.TENANT_SUFFIX ?? '-dineos.localhost';
 const DEMO = 'demo' + SUFFIX, XYZ = 'xyz' + SUFFIX;
 const PRODUCT = process.env.PRODUCT_HOST ?? 'dineos.localhost', PLATFORM = process.env.PLATFORM_HOST ?? 'platform-dineos.localhost';
+const DEMO_SLUGS = (process.env.DEMO_SLUGS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
 const CACHE_WAIT = Number(process.env.TENANT_CACHE_MS ?? 60000) + 250;
 let failures = 0;
 const ok = (cond: unknown, msg: string) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failures++; };
@@ -221,6 +223,8 @@ ok((await call('GET', '/health', undefined, undefined, 'example.com')).status ==
 // GET /api/tenant: the restaurant behind the address
 const tn1 = await call('GET', '/tenant'), tn2 = await call('GET', '/tenant', undefined, undefined, XYZ);
 ok(tn1.slug === 'demo' && tn1.name === 'Spice Garden' && tn1.plan === 'full' && tn1.features.analytics === true && tn1.branding && !('id' in tn1) && tn2.slug === 'xyz', '/api/tenant returns name, slug, plan, features and branding for the address');
+if (!DEMO_SLUGS.length) console.log('  (DEMO_SLUGS is empty: the "demo: true" case is not exercised; run the API and this script with e.g. DEMO_SLUGS=demo,testcafe)');
+ok(typeof tn1.demo === 'boolean' && tn1.demo === DEMO_SLUGS.includes('demo') && tn2.demo === DEMO_SLUGS.includes('xyz'), `/api/tenant demo flag follows DEMO_SLUGS (${DEMO_SLUGS.join(',') || 'empty'}): demo ${tn1.demo}, xyz ${tn2.demo}`);
 ok((await call('GET', '/tenant', undefined, undefined, PRODUCT)).status === 404 && (await call('GET', '/tenant', undefined, undefined, PLATFORM)).status === 404 && (await call('GET', '/tenant', undefined, undefined, 'nobody' + SUFFIX)).status === 404, '/api/tenant is for restaurant addresses only (product, platform and unknown -> 404)');
 
 // the product site and the platform panel are not restaurants
@@ -319,6 +323,12 @@ async function phase2() {
   ok((await av('xyz')).reason === 'taken' && (await av('demo')).reason === 'reserved' && (await av('platform')).reason === 'reserved', 'slug check: existing restaurant is taken, demo and platform are reserved');
   ok((await av('Bad Slug!')).reason === 'invalid' && (await av('-bad')).reason === 'invalid', 'slug check: invalid characters are refused');
   ok((await av(mySlug)).reason === 'taken', 'slug check: an address in an open request is taken');
+
+  // --- Try the live demo ---
+  const demos = await pub('GET', '/demos');
+  const wantDemos = DEMO_SLUGS.filter((x) => ['demo', 'xyz', 'testcafe'].includes(x)); // the seeded restaurants, in DEMO_SLUGS order
+  ok(demos.status === 200 && Array.isArray(demos) && demos.map((d: any) => d.slug).join() === wantDemos.join() && demos.every((d: any) => d.name && d.theme && d.url.includes(d.slug + SUFFIX) && !('id' in d)), `/api/public/demos lists the DEMO_SLUGS restaurants with name, theme and address (${demos.map?.((d: any) => d.slug).join(',') || 'none'})`);
+  ok((await pub('GET', '/demos', undefined, ipC, DEMO)).status === 404 && (await pub('GET', '/demos', undefined, ipC, PLATFORM)).status === 404, '/api/public/demos answers only on the product address');
   const free = await av('free' + run);
   ok(free.available === true && free.url.includes('free' + run + SUFFIX), 'slug check: a free address is available and shows its URL');
   ok((await pub('GET', '/slug-available?slug=x', undefined, ipC, DEMO)).status === 404, 'slug check on a restaurant address -> 404');
@@ -394,6 +404,7 @@ async function phase2() {
   const asNew = (method: string, path: string, body?: unknown, token?: string) => call(method, path, body, token, newHost);
   const nl = await asNew('POST', '/auth/login', { email: made.ownerEmail, password: made.tempPassword });
   ok(nl.token && nl.staff.role === 'owner', 'the new restaurant answers on its own address and the owner signs in with the temporary password');
+  ok((await asNew('GET', '/tenant')).demo === false, 'a restaurant not in DEMO_SLUGS is not a demo (demo: false)');
   const [{ plain }] = await sql`select count(*)::int as plain from staff where password_hash = ${made.tempPassword}`;
   ok(plain === 0, 'the temporary password is not stored as plain text');
   ok(!JSON.stringify(await P('GET', `/requests/${mine.id}`, undefined, pt)).includes(made.tempPassword), 'the temporary password is never returned again');

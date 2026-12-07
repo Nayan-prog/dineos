@@ -23,4 +23,8 @@ export type Tenant = {
   /** the content of the restaurant's own website */
   landing: LandingContent;
   city: string; address: string;
+  /** a public demo restaurant (its address is in the server's DEMO_SLUGS): sign-in screens offer the demo logins */
+  demo: boolean;
 };
+/** GET /api/public/demos: the public demo restaurants, for the product site's "Try the live demo" */
+export type DemoRestaurant = { slug: string; name: string; theme: Theme; city: string; url: string };
