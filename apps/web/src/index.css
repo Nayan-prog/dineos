@@ -6,25 +6,44 @@
 @custom-variant phone (@media (max-width: 899px));
 @custom-variant narrow (@media (max-width: 600px));
 
+/*
+ * Design tokens. Every colour, radius, the font and the spacing scale read a runtime variable (--brand-*) that branding.ts sets from the
+ * restaurant's branding; the fallback after the comma is today's DineOS look, so a restaurant without branding looks exactly as before.
+ * See docs/design-tokens.md.
+ */
 @theme {
-  --color-bg: #0b0b0c;
-  --color-card: #111113;
-  --color-chip: #17171a;
-  --color-chip2: #232327;
-  --color-line: #1c1c20;
-  --color-line2: #232327;
-  --color-edge: #2c2c31;
-  --color-fg: #f2f2f3;
-  --color-muted: #a1a1a8;
-  --color-dim: #8b8b93;
-  --color-blue: #7db0f9;
-  --color-blue2: #3b82f6;
+  --color-bg: var(--brand-background, #0b0b0c);
+  --color-card: var(--brand-surface, #111113);
+  --color-chip: var(--brand-chip, #17171a);
+  --color-chip2: var(--brand-chip2, #232327);
+  --color-line: var(--brand-line, #1c1c20);
+  --color-line2: var(--brand-line2, #232327);
+  --color-edge: var(--brand-edge, #2c2c31);
+  --color-fg: var(--brand-text, #f2f2f3);
+  --color-muted: var(--brand-muted, #a1a1a8);
+  --color-dim: var(--brand-dim, #8b8b93);
+  /* the restaurant's colours: brand = primary (buttons, active tabs), brand-fg = readable text on it, accent = links and small highlights */
+  --color-brand: var(--brand-primary, #3b82f6);
+  --color-brand-fg: var(--brand-primary-fg, #ffffff);
+  --color-accent: var(--brand-accent, #7db0f9);
+  /* older names, same colours */
+  --color-blue: var(--color-accent);
+  --color-blue2: var(--color-brand);
   --color-green: #5eb88a;
   --color-amber: #f5b454;
   --color-taupe: #c9b29b;
   --color-red: #e0705c;
   --font-sans: Inter, system-ui, sans-serif;
-  --font-brand: Comfortaa, sans-serif;
+  --font-brand: var(--brand-font, Comfortaa), sans-serif;
+  /* corner radius: rounded-brand-12 is 12px at the default "md" radius and scales with the restaurant's radius setting */
+  --radius-brand-8: calc(8px * var(--brand-radius, 1));
+  --radius-brand-10: calc(10px * var(--brand-radius, 1));
+  --radius-brand-12: calc(12px * var(--brand-radius, 1));
+  --radius-brand-16: calc(16px * var(--brand-radius, 1));
+  --radius-brand-20: calc(20px * var(--brand-radius, 1));
+  --radius-brand-24: calc(24px * var(--brand-radius, 1));
+  /* density: every spacing utility (p-, gap-, h-, w-...) scales with it */
+  --spacing: calc(0.25rem * var(--brand-density, 1));
 }
 
 /* motion tokens (180-250 ms, ease-out) */
@@ -55,6 +74,7 @@
 }
 
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes skeleton { 50% { opacity: .5; } }
 @keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(.98); } }

@@ -1,3 +1,4 @@
+export * from './features';
 import { z } from 'zod';
 
 // ---------- roles ----------
@@ -64,14 +65,6 @@ export const openSessionInput = z.object({
 
 export const loginInput = z.object({ email: z.string().email(), password: z.string().min(6) });
 export const pinLoginInput = z.object({ phone: z.string().min(6).max(15), pin: z.string().regex(/^\d{4,6}$/) });
-export const signupInput = z.object({
-  name: z.string().min(2).max(80),
-  email: z.string().email(),
-  password: z.string().min(8).max(100),
-  restaurantName: z.string().min(2).max(80),
-  city: z.string().max(80).default(''),
-  role: z.enum(['owner', 'manager']).default('owner'),
-});
 
 export const createTableInput = z.object({
   areaId: z.number().int().positive(),
@@ -114,10 +107,19 @@ export type LiveEvent =
   | { type: 'item.updated'; itemId: number; status: ItemStatus; tableId: number; stationId: number }
   | { type: 'task.updated'; taskId: number; status: string; level: number }
   | { type: 'table.updated'; tableId: number }
-  | { type: 'staff.updated'; staffId: number };
+  | { type: 'staff.updated'; staffId: number }
+  /** a dish was added, changed or marked in / out of stock, or a category was added */
+  | { type: 'menu.updated' }
+  /** restaurant settings (name, tax, alert timings) changed */
+  | { type: 'settings.updated' }
+  /** a floor area was added */
+  | { type: 'areas.updated' };
 
 // ---------- helpers ----------
 export const rupees = (paise: number | null | undefined) =>
   paise == null ? '—' : '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 
 export const minutesSince = (d: string | Date) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000));
+export * from './platform';
+export * from './branding';
+export * from './api';

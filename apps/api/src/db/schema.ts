@@ -1,6 +1,8 @@
 import {
-  pgTable, pgEnum, serial, integer, text, boolean, timestamp, jsonb, uniqueIndex, index, primaryKey,
+  pgTable, pgEnum, serial, integer, text, boolean, timestamp, jsonb, uniqueIndex, index, primaryKey, check,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { ALL_ON, type Branding, type Features, type LandingContent } from '@dineos/shared';
 
 export const roleEnum = pgEnum('role', ['owner', 'manager', 'admin', 'waiter', 'chef']);
 export const itemStatusEnum = pgEnum('item_status', ['waiting', 'cooking', 'ready', 'served', 'cancelled']);
@@ -9,6 +11,8 @@ export const taskKindEnum = pgEnum('task_kind', ['food_ready', 'call', 'bill']);
 export const taskStatusEnum = pgEnum('task_status', ['open', 'taken', 'done']);
 export const shapeEnum = pgEnum('table_shape', ['round', 'square', 'long']);
 export const placedByEnum = pgEnum('placed_by', ['customer', 'staff']);
+export const tenantStatusEnum = pgEnum('tenant_status', ['active', 'suspended', 'deactivated']);
+export const requestStatusEnum = pgEnum('request_status', ['applied', 'contacted', 'planning', 'building', 'live', 'rejected']);
 
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
@@ -22,8 +26,80 @@ export const restaurants = pgTable('restaurants', {
   alertAreaSecs: integer('alert_area_secs').notNull().default(60),
   /** seconds before an unanswered alert goes to the manager */
   alertManagerSecs: integer('alert_manager_secs').notNull().default(120),
+  /** address part: <slug>-dineos.scaleagee.com (lowercase a-z, 0-9, hyphen, max 30) */
+  slug: text('slug').notNull(),
+  status: tenantStatusEnum('status').notNull().default('active'),
+  /** which parts of the product this restaurant has switched on */
+  features: jsonb('features').$type<Features>().notNull().default(ALL_ON),
+  /** logo, colours, font, radius (filled in by later phases) */
+  branding: jsonb('branding').$type<Branding>().notNull().default({}),
+  /** which set of screens the restaurant uses: base | modern | classic (ui/themes/<name>) */
+  theme: text('theme').notNull().default('base'),
+  /** content of the restaurant's own website (hero, about, hours, gallery...) */
+  landing: jsonb('landing').$type<LandingContent>().notNull().default({}),
+  /** Cloudflare DNS record id of <slug>-dineos (null until it is created; see the platform panel's "Retry DNS") */
+  dnsRecordId: text('dns_record_id'),
+  /** feature set it was created with: full, basic, cafe */
+  plan: text('plan').notNull().default('full'),
+  createdFromRequestId: integer('created_from_request_id'),
+  createdAt: created(),
+}, (t) => [uniqueIndex('restaurants_slug').on(t.slug), check('restaurants_slug_format', sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$'`)]);
+
+/** Extra addresses that open a restaurant (the legacy host, or a custom domain a restaurant brings). */
+export const tenantDomains = pgTable('tenant_domains', {
+  domain: text('domain').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  /** Cloudflare custom hostname id, when the domain is managed through Cloudflare for SaaS */
+  cfHostnameId: text('cf_hostname_id'),
+  sslStatus: text('ssl_status').notNull().default('active'),
   createdAt: created(),
 });
+
+// ---------- platform (our own panel; none of these tables belong to a restaurant) ----------
+export const platformAdmins = pgTable('platform_admins', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: created(),
+}, (t) => [uniqueIndex('platform_admins_email').on(t.email)]);
+
+/** A restaurant asking to join (the Apply form), moved through a pipeline by us */
+export const tenantRequests = pgTable('tenant_requests', {
+  id: serial('id').primaryKey(),
+  restaurantName: text('restaurant_name').notNull(),
+  ownerName: text('owner_name').notNull(),
+  phone: text('phone').notNull(),
+  email: text('email').notNull(),
+  city: text('city').notNull().default(''),
+  wantedSlug: text('wanted_slug').notNull(),
+  message: text('message').notNull().default(''),
+  status: requestStatusEnum('status').notNull().default('applied'),
+  plan: text('plan'),
+  followUpAt: timestamp('follow_up_at', { withTimezone: true }),
+  restaurantId: integer('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('tenant_requests_status').on(t.status)]);
+
+export const requestNotes = pgTable('request_notes', {
+  id: serial('id').primaryKey(),
+  requestId: integer('request_id').notNull().references(() => tenantRequests.id, { onDelete: 'cascade' }),
+  adminId: integer('admin_id').notNull().references(() => platformAdmins.id),
+  text: text('text').notNull(),
+  createdAt: created(),
+});
+
+export const platformAudit = pgTable('platform_audit_log', {
+  id: serial('id').primaryKey(),
+  adminId: integer('admin_id').references(() => platformAdmins.id),
+  action: text('action').notNull(),
+  restaurantId: integer('restaurant_id'),
+  requestId: integer('request_id'),
+  meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: created(),
+}, (t) => [index('platform_audit_created').on(t.createdAt)]);
 
 export const areas = pgTable('areas', {
   id: serial('id').primaryKey(),
@@ -69,7 +145,7 @@ export const staff = pgTable('staff', {
   onBreak: boolean('on_break').notNull().default(false),
   active: boolean('active').notNull().default(true),
   createdAt: created(),
-}, (t) => [uniqueIndex('staff_phone').on(t.phone), uniqueIndex('staff_email').on(t.email)]);
+}, (t) => [uniqueIndex('staff_rest_phone').on(t.restaurantId, t.phone), uniqueIndex('staff_rest_email').on(t.restaurantId, t.email)]);
 
 /** which tables a waiter owns this shift */
 export const waiterTables = pgTable('waiter_tables', {
@@ -103,18 +179,20 @@ export const dishes = pgTable('dishes', {
 
 export const customers = pgTable('customers', {
   id: serial('id').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
   phone: text('phone').notNull(),
   name: text('name').notNull().default(''),
   visits: integer('visits').notNull().default(0),
   createdAt: created(),
-}, (t) => [uniqueIndex('customers_phone').on(t.phone)]);
+}, (t) => [uniqueIndex('customers_rest_phone').on(t.restaurantId, t.phone)]);
 
 export const otps = pgTable('otps', {
-  phone: text('phone').primaryKey(),
+  restaurantId: integer('restaurant_id').notNull().references(() => restaurants.id, { onDelete: 'cascade' }),
+  phone: text('phone').notNull(),
   code: text('code').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   attempts: integer('attempts').notNull().default(0),
-});
+}, (t) => [primaryKey({ columns: [t.restaurantId, t.phone] })]);
 
 export const sessions = pgTable('table_sessions', {
   id: serial('id').primaryKey(),
