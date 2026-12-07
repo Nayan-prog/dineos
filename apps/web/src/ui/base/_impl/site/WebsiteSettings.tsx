@@ -1,3 +1,4 @@
+import { DemoFill } from '../../../../demo';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useTenant, usePublicMenu, useWebsite, type LandingContent } from '@dineos/core';
 
@@ -55,6 +56,7 @@ export default function WebsiteSettings() {
         </div>
       </div>
 
+      <DemoFill onFill={() => setL((x) => ({ ...x, heroTitle: 'Good food, slowly', heroSubtitle: 'Cooked fresh to order, served to your table', about: 'A neighbourhood restaurant with a small kitchen and a short menu that changes with the season. Scan the QR on your table to order.', hours: 'Mon to Fri  12:00 to 23:00\nSat and Sun  11:00 to 23:30', address: 'FC Road, Pune', phone: '+91 98765 43210', mapLink: 'https://maps.google.com/?q=FC+Road+Pune' }))} />
       <label className={label}>Headline<input className={input} value={l.heroTitle ?? ''} onChange={text('heroTitle')} maxLength={120} placeholder={tenant.name} /></label>
       <label className={label}>Sub-headline<input className={input} value={l.heroSubtitle ?? ''} onChange={text('heroSubtitle')} maxLength={240} /></label>
       <div className="flex flex-col gap-2">

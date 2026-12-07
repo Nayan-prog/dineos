@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useLogin, usePinLogin } from '@dineos/core';
 import { homeFor, Icon, useIsMobile } from '../../../../ui';
+import { DemoFill, demoLogin } from '../../../../demo';
 import { MEmail, MPin, MWelcome, type Role } from './MobileAuth';
 
 function Split({ children }: { children: ReactNode }) {
@@ -71,7 +72,9 @@ export function Login({ kind = 'admin' }: { kind?: 'admin' | 'staff' }) {
         {err && <div className="text-red text-[13.5px]">{err}</div>}
         <button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
-      <div className="text-dim text-[12.5px]">Demo: {mode === 'pin' ? 'waiter 9811111111 · chef 9822222221 · PIN 1111 / 2222' : `${role.toLowerCase()}@spicegarden.in · dineos123`}</div>
+      <div className="flex gap-4">{mode === 'pin'
+        ? <><DemoFill label="Fill as demo waiter" onFill={() => { const [p, q] = demoLogin('pin', 'waiter'); setA(p); setB(q); }} /><DemoFill label="Fill as demo chef" onFill={() => { const [p, q] = demoLogin('pin', 'chef'); setA(p); setB(q); }} /></>
+        : <DemoFill label={`Fill as demo ${role.toLowerCase()}`} onFill={() => { const [e, p] = demoLogin('email', role); setA(e); setB(p); }} />}</div>
     </Split>
   );
 }

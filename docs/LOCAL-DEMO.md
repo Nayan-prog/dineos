@@ -11,6 +11,10 @@ pnpm dev            # api :4000, web :5173, platform :5174
 
 Addresses ending in `.localhost` open in Chrome, Edge and Firefox without any setup. Use the exact host names below: each restaurant is chosen by its address.
 
+## Fill with demo data
+
+While running `pnpm dev`, forms show a small blue "Fill with demo data" link (or "Fill as demo owner / waiter / chef" on sign-in) that fills them with sample values: the Apply form, owner and staff sign-in, guest sign-in (phone, code, name), Add dish, Add staff, Add table, the website settings, and in the platform panel the sign-in, request notes and Add a user. The links are not in production builds. Sign-in links use the demo logins below for the restaurant in the address bar. On a phone-sized screen the sign-in screens keep their own "tap to fill" lines.
+
 ## Links
 
 | What | Link |

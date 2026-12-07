@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { usePublicSite } from '@dineos/core';
+import { DemoFill } from '../demo';
 
 /** "Find your restaurant": staff type the restaurant code (the part before -dineos) and get its address. */
 export function Find() {
@@ -18,6 +19,7 @@ export function Find() {
       <p className="text-muted mt-2 mb-8">Type your restaurant code. It is the first part of your address, for example <b className="text-fg">spicegarden</b> for spicegarden-dineos.scaleagee.com.</p>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <input className="w-full h-11.5 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Restaurant code" autoCapitalize="none" spellCheck={false} autoFocus required maxLength={60} />
+        <div className="flex gap-4 flex-wrap">{['demo', 'xyz', 'testcafe'].map((c) => <DemoFill key={c} label={`Fill ${c}`} onFill={() => { setCode(c); setUrl(null); setErr(''); }} />)}</div>
         {err && <div className="text-red text-[13.5px]" role="alert">{err}</div>}
         <button className="h-12 rounded-brand-24 border-0 bg-brand text-brand-fg font-semibold text-[15px] active:enabled:[transform:scale(.98)] [transition:transform_var(--t-fast)_var(--ease)]" disabled={busy}>{busy ? 'Looking…' : 'Find'}</button>
       </form>

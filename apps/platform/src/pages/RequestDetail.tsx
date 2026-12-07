@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DemoFill, demoNote } from '../demo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { PLANS, REQUEST_STATUSES, TEMPLATES, type Plan, type RequestStatus, type TemplateName } from '@dineos/shared';
@@ -63,6 +64,7 @@ export default function RequestDetail() {
               <input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (called, sent demo…)" maxLength={2000} />
               <button className={btn} disabled={!note.trim() || addNote.isPending}>Add</button>
             </form>
+            <div className="mb-3 -mt-1 flex"><DemoFill label="Fill a demo note" onFill={() => setNote(demoNote())} /></div>
             {notes.length === 0 ? <Empty text="No notes yet" /> : notes.map((n) => (
               <div key={n.id} className="py-3 border-b border-b-line2 stagger"><div className="whitespace-pre-wrap">{n.text}</div><div className="text-dim text-[12.5px] mt-1">{n.admin} · {ago(n.createdAt)}</div></div>
             ))}

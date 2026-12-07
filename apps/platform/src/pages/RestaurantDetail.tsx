@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DemoFill, demoUser } from '../demo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { FEATURES, PLANS, type Plan } from '@dineos/shared';
@@ -143,6 +144,7 @@ function UsersTab({ t }: { t: any }) {
           <label className={label}>Role<select className={input} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="owner">Owner</option><option value="manager">Manager</option><option value="admin">Admin</option></select></label>
           <label className={label}>Email<input className={input} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /></label>
           <label className={label}>Phone<input className={input} type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required minLength={8} /></label>
+          <div className="col-span-2 phone:col-span-1 flex"><DemoFill onFill={() => setForm({ ...form, ...demoUser() })} /></div>
           {err && <div className="text-red text-[13.5px] col-span-2" role="alert">{err}</div>}
           <button className={btn + ' self-start'} disabled={create.isPending}>{create.isPending ? 'Adding…' : 'Add user'}</button>
         </form>

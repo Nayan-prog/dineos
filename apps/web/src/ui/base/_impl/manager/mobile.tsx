@@ -1,3 +1,4 @@
+import { DemoFill, demoTableCode } from '../../../../demo';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { QRCodeSVG } from 'qrcode.react';
@@ -407,6 +408,7 @@ export function AddTableM() {
         <div><b className="text-[16px]">Seats</b><Sub>Guests that fit at this table</Sub></div>
         <span className="inline-flex items-center h-11 rounded-[22px] bg-chip whitespace-nowrap flex-none [&_button]:w-11 [&_button]:h-11 [&_button]:border-0 [&_button]:bg-transparent [&_button]:text-[22px] [&_button]:text-[#f5f5f5] mstep"><button aria-label="Fewer seats" onClick={() => setSeats(Math.max(1, seats - 1))}>−</button><b className="min-w-7 text-center text-[18px]">{seats}</b><button aria-label="More seats" onClick={() => setSeats(Math.min(30, seats + 1))}>+</button></span>
       </div>
+      <DemoFill onFill={() => { setCode(demoTableCode()); setSeats(4); setShape('round'); }} />
       <div>
         <div className="font-semibold text-[#b3b3b3] mb-2.5">Shape</div>
         <div className="flex items-center gap-2">{(['square', 'round', 'long'] as const).map((s) => <button key={s} className={(shape === s) ? "flex-1 h-10 border-0 rounded-brand-12 font-semibold bg-[#f5f5f5] text-bg in-[.m-app]:min-h-11 on" : "flex-1 h-10 border-0 rounded-brand-12 bg-chip text-[#b3b3b3] font-semibold in-[.m-app]:min-h-11"} onClick={() => setShape(s)}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div>

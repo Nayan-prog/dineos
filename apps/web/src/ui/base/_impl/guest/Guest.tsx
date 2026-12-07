@@ -4,6 +4,7 @@ import { ITEM_LABEL, rupees, SPICE, type GuestSession, type ItemStatus } from '@
 import { useGuestActions, useGuestAuth, useGuestSession, useGuestStart, useGuestTable, useGuestVerify, useLive } from '@dineos/core';
 import { Screen, type GuestCartLine } from '../../../../screens';
 import { ErrorText, Icon, Loading, Modal, Stepper, STATUS_COLOR, useToast, StatusDot } from '../../../../ui';
+import { DemoFill, demoPerson, demoPhone } from '../../../../demo';
 
 const ORDER = ['signin', 'verify', 'name', 'guests', 'menu', 'review', 'track', 'bill', 'thanks'];
 type Step = 'signin' | 'verify' | 'name' | 'guests' | 'menu' | 'review' | 'track' | 'bill' | 'thanks';
@@ -84,6 +85,7 @@ export function GuestSignInView({ qr, restaurant, table, step, phone, devCode, o
       <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px] mt-8">Welcome</h1>
       <div className="text-muted">Enter your mobile number to see the menu and order from your table.</div>
       <label className="flex flex-col gap-1.5 text-[13px] text-muted">Mobile number<input className="w-full py-0 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent h-13 text-[17px]" inputMode="tel" autoFocus placeholder="98765 43210" value={p} onChange={(e) => setP(e.target.value)} /></label>
+      <DemoFill onFill={() => setP(demoPhone())} />
       {err && <div className="text-red text-[13.5px]">{err}</div>}
       <div className="fixed left-0 right-0 bottom-0 pt-3 px-5 pb-[calc(16px_+_env(safe-area-inset-bottom))] bg-[linear-gradient(transparent,_var(--color-bg)_30%)] [&>div]:max-w-110 [&>div]:my-0 [&>div]:mx-auto"><div><button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={p.replace(/\D/g, '').length < 10 || busy} onClick={send}>{busy ? 'Sending…' : 'Send code'}</button></div></div>
     </Screen>
@@ -98,6 +100,7 @@ export function GuestSignInView({ qr, restaurant, table, step, phone, devCode, o
         onKeyDown={(e) => { if (e.key === 'Backspace' && !code[i] && i) refs.current[i - 1]?.focus(); }}
         onPaste={(e) => { const t = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); if (t.length === 6) { setCode(t.split('')); verify(t); } }} />)}</div>
       {err && <div className="text-red text-[13.5px]">{err}</div>}
+      {devCode && <DemoFill label={`Fill the demo code (${devCode})`} onFill={() => { setCode(devCode.split('').slice(0, 6)); verify(devCode); }} />}
       {busy && <div className="text-dim">Checking…</div>}
     </Screen>
   );
@@ -109,6 +112,7 @@ export function GuestNameView({ onDone }: { onDone: (name: string) => void }) {
     <Screen name="GuestLayout">
       <h1 className="m-0 text-[30px] font-bold tracking-[-.4px] phone:text-[26px] mt-14">What should we call you?</h1>
       <input className="w-full py-0 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent h-13 text-[17px]" autoFocus placeholder="Your name" value={n} onChange={(e) => setN(e.target.value)} />
+      <DemoFill onFill={() => setN(demoPerson())} />
       <div className="fixed left-0 right-0 bottom-0 pt-3 px-5 pb-[calc(16px_+_env(safe-area-inset-bottom))] bg-[linear-gradient(transparent,_var(--color-bg)_30%)] [&>div]:max-w-110 [&>div]:my-0 [&>div]:mx-auto"><div><button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={!n.trim()} onClick={() => onDone(n.trim())}>Continue</button></div></div>
     </Screen>
   );

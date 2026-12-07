@@ -1,3 +1,4 @@
+import { DemoFill, demoTableCode } from '../../../../demo';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { QRCodeSVG } from 'qrcode.react';
@@ -71,6 +72,7 @@ function AddTable({ onClose }: { onClose: () => void }) {
       {f.areaId === -1 && <label className="flex flex-col gap-1.5 text-[13px] text-muted">New area name<input className="w-full h-11.5 py-0 px-3.5 rounded-brand-12 border border-edge bg-chip text-fg [outline:0] focus:border-accent" value={f.newArea} onChange={(e) => setF({ ...f, newArea: e.target.value })} /></label>}
       <div className="flex items-center gap-2.5 justify-between"><span className="text-muted">Seats</span><Stepper value={f.seats} min={1} max={30} onChange={(v) => setF({ ...f, seats: v })} /></div>
       <div className="flex gap-2 flex-wrap [&_button]:h-8.5 [&_button]:py-0 [&_button]:px-3.5 [&_button]:rounded-[17px] [&_button]:border [&_button]:border-edge [&_button]:bg-transparent [&_button]:text-muted [&_button]:font-medium [&_button.on]:bg-fg [&_button.on]:text-bg [&_button.on]:border-fg [&_button.on]:font-semibold [&_button]:whitespace-nowrap [&_button]:flex-none [&_button]:[transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] [&_button:active]:[transform:scale(.98)]">{['square', 'round', 'long'].map((s) => <button key={s} type="button" className={(f.shape === s) ? "on" : ""} onClick={() => setF({ ...f, shape: s })}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div>
+      <DemoFill onFill={() => setF({ ...f, code: demoTableCode(), seats: 4, shape: 'round' })} />
       <ErrorText error={m.error} />
       <button className="py-0 px-4.5 border-0 bg-brand text-brand-fg font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap [transition:transform_var(--t-fast)_var(--ease),_background-color_var(--t-base)_var(--ease),_color_var(--t-base)_var(--ease),_border-color_var(--t-base)_var(--ease),_box-shadow_var(--t-base)_var(--ease)] w-full h-12 rounded-brand-24 text-[15px] active:enabled:[transform:scale(.98)] in-[.m-app]:min-h-11" disabled={!f.code || m.isPending} onClick={() => m.mutate()}>Add table and create QR</button>
     </Modal>
